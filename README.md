@@ -221,6 +221,7 @@ was, and runs with `python -m barchat`. It has no tray, notifications or sounds.
 - Rewritten in Rust as one standalone program for Windows, macOS and Linux.
 - Tray icon with presence and a menu. The window's X minimises it to the tray (Options > Minimize to tray, on by default); Quit in the tray or File menu ends it.
 - Notifications and sounds for private messages and mentions, with a mute option.
+- A friend's status changes (logged in, joined or left a battle room, started or finished playing, went offline) show in the server tab and their private chat. Right-click a friend > "Notify me when their status changes" turns on tray notifications for that friend.
 - Mentions highlighted. A joined channel comes to the front.
 - Built-in self-test, and a release workflow with per-OS archives and checksums.
 

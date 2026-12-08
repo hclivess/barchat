@@ -62,6 +62,9 @@ struct Chat {
     /// channels the user just asked to join: their tab comes to the front when the server says yes
     /// (a rejoin after a reconnect leaves the open tab alone)
     joining: Vec<String>,
+    /// friends whose status changes (logged in, battle room, playing, offline) come as notifications
+    watch: std::collections::BTreeSet<String>,
+    watch_dirty: bool,
 }
 
 enum Screen {
@@ -249,6 +252,13 @@ impl App {
             friend_text: String::new(),
             error: None,
             joining: Vec::new(),
+            watch: self
+                .cfg
+                .get("watch")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default(),
+            watch_dirty: false,
         }));
     }
 
@@ -355,6 +365,17 @@ impl App {
                         ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
                     }
                 }
+            }
+            for (n, what) in std::mem::take(&mut c.session.state.status_events) {
+                if desktop && notify_on && c.watch.contains(&n) {
+                    desktop::notify(&n, &format!("{n} {what}"));
+                }
+            }
+            if c.watch_dirty {
+                c.watch_dirty = false;
+                let list = c.watch.iter().cloned().map(Value::String).collect();
+                self.cfg.insert("watch".into(), Value::Array(list));
+                let _ = self.store.save_config(&self.cfg);
             }
             let st = &c.session.state;
             if let Some(why) = &st.denied {
@@ -703,9 +724,19 @@ impl Chat {
         egui::CollapsingHeader::new(header).id_salt("friends").default_open(true).show(ui, |ui| {
             for n in friends {
                 let p = self.session.state.presence(&n);
-                self.contact_row(ui, &n, &format!("@{n}"), format!("{n} - {p}"), Some(presence_color(p)), |c, ui| {
+                let bell = if self.watch.contains(&n) { " (notify)" } else { "" };
+                self.contact_row(ui, &n, &format!("@{n}"), format!("{n} - {p}{bell}"), Some(presence_color(p)), |c, ui| {
                     if ui.button("Message").clicked() {
                         c.open(&format!("@{n}"), true);
+                    }
+                    let mut w = c.watch.contains(&n);
+                    if ui.checkbox(&mut w, "Notify me when their status changes").changed() {
+                        if w {
+                            c.watch.insert(n.clone());
+                        } else {
+                            c.watch.remove(&n);
+                        }
+                        c.watch_dirty = true;
                     }
                     if ui.button(format!("Unfriend {n}")).clicked() {
                         c.error = c.session.friend("UNFRIEND", &n).err();

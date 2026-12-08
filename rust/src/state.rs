@@ -100,6 +100,26 @@ pub struct ChatState {
     pub my_away: bool,
     /// private messages and mentions of our name not yet shown as a notification (the GUI drains it)
     pub alerts: Vec<Alert>,
+    /// a friend's presence changed after login: (name, what happened, e.g. "started playing"); the GUI drains it
+    pub status_events: Vec<(String, String)>,
+}
+
+/// What a change of presence says, as a line: "logged in", "joined a battle room", "started playing"...
+pub fn presence_change(before: &str, after: &str) -> String {
+    match (before, after) {
+        (_, "offline") => "went offline".into(),
+        ("offline", "online") => "logged in".into(),
+        ("offline", a) => format!("logged in ({a})"),
+        (_, "playing") => "started playing".into(),
+        ("playing", "in battle room") => "finished playing (back in the battle room)".into(),
+        ("playing", _) => "finished playing".into(),
+        (_, "in battle room") => "joined a battle room".into(),
+        ("in battle room", "away") => "left the battle room (away)".into(),
+        ("in battle room", _) => "left the battle room".into(),
+        (_, "away") => "is away".into(),
+        ("away", _) => "is back".into(),
+        (_, a) => format!("is {a}"),
+    }
 }
 
 /// Something worth a notification: a private message, or our name said in a channel.
@@ -186,7 +206,33 @@ impl ChatState {
     }
 
     // ------------------------------------------------------------ the protocol
+    /// Apply one server message; a friend's presence that changed by it (once the login's own burst of
+    /// ADDUSER/CLIENTSTATUS is over) is reported in the server tab and their private chat, and queued for the GUI.
     pub fn apply(&mut self, m: &Message) -> Changed {
+        let who = match m.cmd.as_str() {
+            "ADDUSER" | "REMOVEUSER" | "CLIENTSTATUS" => m.args.split(' ').next(),
+            "JOINEDBATTLE" | "LEFTBATTLE" => m.args.split(' ').nth(1),
+            _ => None,
+        }
+        .map(|n| n.trim().to_string())
+        .filter(|n| self.login_done && self.friends.contains(n));
+        let before = who.as_deref().map(|n| self.presence(n));
+        let changed = self.apply_inner(m);
+        if let (Some(n), Some(b)) = (who, before) {
+            let after = self.presence(&n);
+            if after != b {
+                let what = presence_change(b, after);
+                self.sys(&format!("{n} {what}"));
+                if let Some(lines) = self.pms.get_mut(&n) {
+                    push(lines, Line::new("", &format!("{n} {what}"), Kind::Sys));
+                }
+                self.status_events.push((n, what));
+            }
+        }
+        changed
+    }
+
+    fn apply_inner(&mut self, m: &Message) -> Changed {
         let a = m.args.as_str();
         match m.cmd.as_str() {
             "TASSERVER" => {
@@ -438,6 +484,22 @@ impl ChatState {
 mod tests {
     use super::*;
     use crate::protocol::parse_line;
+
+    #[test]
+    fn friend_status_changes_are_reported() {
+        let mut st = ChatState::new();
+        // the login's own burst says nothing
+        feed(&mut st, &["ACCEPTED alice", "FRIENDLISTBEGIN", "FRIENDLIST userName=bob", "FRIENDLISTEND",
+            "ADDUSER bob XX 101 barchat", "CLIENTSTATUS bob 0", "ADDUSER carol XX 102 barchat", "LOGININFOEND"]);
+        assert!(st.status_events.is_empty());
+        feed(&mut st, &["JOINEDBATTLE 7 bob x", "CLIENTSTATUS bob 1", "CLIENTSTATUS bob 0", "LEFTBATTLE 7 bob",
+            "REMOVEUSER bob", "ADDUSER bob XX 101 barchat", "CLIENTSTATUS carol 1"]);
+        let got: Vec<&str> = st.status_events.iter().map(|e| e.1.as_str()).collect();
+        assert_eq!(got, ["joined a battle room", "started playing", "finished playing (back in the battle room)",
+            "left the battle room", "went offline", "logged in"]);
+        // carol is not a friend: nothing
+        assert!(st.status_events.iter().all(|e| e.0 == "bob"));
+    }
 
     fn feed(st: &mut ChatState, lines: &[&str]) {
         for l in lines {
