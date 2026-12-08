@@ -6,7 +6,8 @@
 //! Server rules followed (teiserver, read 2026-12-08):
 //! - 200 commands a minute per connection, else "Flood protection" and a disconnect
 //!   (teiserver_configs.ex "teiserver.Spring rate limit per minute", spring_tcp_server.ex flood_protect?).
-//!   We send at most SEND_PER_MIN.
+//!   Everything we send waits in a queue and goes out at most SEND_PER_MIN a minute (bursts of
+//!   SEND_BURST); both can be changed live (Options > Flood protection), never to the server's limit.
 //! - The server drops a connection silent for 120 s (config.exs heartbeat_timeout); Chobby PINGs
 //!   every 30 s (interface_shared.lua SafeUpdate). We do the same.
 //! - 3 login attempts per refresh window ("system.Login limit count", login.ex login_flood_check):
@@ -29,9 +30,28 @@ use std::time::{Duration, Instant};
 pub const DEFAULT_HOST: &str = "server4.beyondallreason.info";
 pub const DEFAULT_PORT: u16 = 8200;
 
-/// below the server's 200
+/// the server's limit: commands a minute per connection (teiserver_configs.ex)
+pub const SERVER_PER_MIN: f64 = 200.0;
+/// our default, well below the server's limit
 pub const SEND_PER_MIN: f64 = 120.0;
 pub const SEND_BURST: f64 = 20.0;
+
+/// A send rate the server accepts: 1 a minute up to one below its limit; a burst of 1 up to a
+/// minute's worth.
+pub fn clamp_rate(per_min: f64, burst: f64) -> (f64, f64) {
+    let p = per_min.clamp(1.0, SERVER_PER_MIN - 1.0);
+    (p, burst.clamp(1.0, p))
+}
+
+#[cfg(test)]
+mod rate_tests {
+    #[test]
+    fn rate_stays_below_the_server_limit() {
+        assert_eq!(super::clamp_rate(500.0, 900.0), (199.0, 199.0));
+        assert_eq!(super::clamp_rate(0.0, 0.0), (1.0, 1.0));
+        assert_eq!(super::clamp_rate(60.0, 80.0), (60.0, 60.0));
+    }
+}
 
 /// Sent honestly as the lobby name in LOGIN.
 pub const CLIENT_NAME: &str = concat!("barchat ", env!("CARGO_PKG_VERSION"));
@@ -261,6 +281,8 @@ struct Shared {
     sock: Mutex<Option<TcpStream>>,
     denied: AtomicBool,
     pings_sent: AtomicUsize,
+    /// (commands a minute, burst), read by the sending loop every turn
+    rate: Mutex<(f64, f64)>,
 }
 
 impl Shared {
@@ -322,6 +344,16 @@ impl Connection {
 
     pub fn denied(&self) -> bool {
         self.shared.denied.load(Ordering::SeqCst)
+    }
+
+    /// Commands waiting in the queue for the rate limit.
+    pub fn queued(&self) -> usize {
+        self.shared.out.lock().unwrap().len()
+    }
+
+    /// Change the send rate, at once (clamped below the server's limit).
+    pub fn set_rate(&self, per_min: f64, burst: f64) {
+        *self.shared.rate.lock().unwrap() = clamp_rate(per_min, burst);
     }
 
     pub fn pings_sent(&self) -> usize {
@@ -420,7 +452,7 @@ impl Worker {
         let login = cmd_login(&self.user, &self.pw_hash, &self.client_name, &self.install_id).map_err(io::Error::other)?;
         stream.write_line(&login)?;
 
-        let mut tokens = SEND_BURST;
+        let mut tokens = self.shared.rate.lock().unwrap().1;
         let mut last_fill = Instant::now();
         let mut last_send = Instant::now();
         let mut last_recv = Instant::now();
@@ -451,7 +483,8 @@ impl Worker {
                 return Ok(());
             }
             // send, rate limited
-            tokens = (tokens + now.duration_since(last_fill).as_secs_f64() * SEND_PER_MIN / 60.0).min(SEND_BURST);
+            let (per_min, burst) = *self.shared.rate.lock().unwrap();
+            tokens = (tokens + now.duration_since(last_fill).as_secs_f64() * per_min / 60.0).min(burst);
             last_fill = now;
             while tokens >= 1.0 {
                 let Some(line) = self.shared.out.lock().unwrap().pop_front() else { break };
@@ -508,6 +541,7 @@ impl Session {
             sock: Mutex::new(None),
             denied: AtomicBool::new(false),
             pings_sent: AtomicUsize::new(0),
+            rate: Mutex::new((SEND_PER_MIN, SEND_BURST)),
         });
         let worker = Worker {
             s: settings.clone(),
@@ -618,6 +652,7 @@ impl Session {
                         self.state.connection_lost();
                     }
                     self.state.sys(&format!("disconnected: {why}"));
+                    self.state.flood_note(&why);
                     self.status = "disconnected".into();
                     for k in ["status", "server", "users", "joined"] {
                         changed.insert(k.into());

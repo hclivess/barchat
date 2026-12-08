@@ -35,6 +35,8 @@ struct Login {
     password: String,
     remember: bool,
     remembered_hash: Option<String>,
+    /// log in by itself on the first frame (a remembered login at startup, the option on)
+    auto: bool,
     host: String,
     port: String,
     tls: TlsMode,
@@ -79,6 +81,7 @@ pub struct App {
     hooks: Hooks,
     pub tray: Option<Tray>,
     about_open: bool,
+    flood_open: bool,
     quit: bool,
     title: String,
     /// last window-focus state; notifications only when the window is not in front or the
@@ -89,8 +92,10 @@ pub struct App {
 impl App {
     pub fn new(store: Store, hooks: Hooks) -> App {
         let cfg = store.load_config();
-        let login = App::login_form(&store, &cfg, String::new());
-        App { store, cfg, screen: Screen::Login(login), hooks, tray: None, about_open: false, quit: false, title: String::new(), focused: true }
+        let mut login = App::login_form(&store, &cfg, String::new());
+        // only at startup: after a log out or a failed login the form waits for the user
+        login.auto = login.remembered_hash.is_some() && cfg.get("auto_login").and_then(Value::as_bool).unwrap_or(true);
+        App { store, cfg, screen: Screen::Login(login), hooks, tray: None, about_open: false, flood_open: false, quit: false, title: String::new(), focused: true }
     }
 
     fn login_form(store: &Store, cfg: &Map<String, Value>, message: String) -> Login {
@@ -100,6 +105,7 @@ impl App {
             user: remembered.as_ref().map(|r| r.0.clone()).or_else(|| s("username")).unwrap_or_default(),
             password: String::new(),
             remember: remembered.is_some() || s("username").is_some_and(|u| !u.is_empty()),
+            auto: false,
             remembered_hash: remembered.map(|r| r.1),
             host: s("host").unwrap_or_else(|| DEFAULT_HOST.into()),
             port: cfg.get("port").and_then(Value::as_u64).unwrap_or(DEFAULT_PORT as u64).to_string(),
@@ -126,6 +132,17 @@ impl App {
     /// a tray notification for every friend's status change, not only the friends picked one by one
     pub fn status_notify_all(&self) -> bool {
         self.cfg.get("status_notify_all").and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    /// log in at startup with the remembered login, without pressing Log in
+    /// the send queue's rate: (commands a minute, burst), below the server's limit
+    pub fn send_rate(&self) -> (f64, f64) {
+        let f = |k: &str, d: f64| self.cfg.get(k).and_then(Value::as_f64).unwrap_or(d);
+        crate::client::clamp_rate(f("send_per_min", crate::client::SEND_PER_MIN), f("send_burst", crate::client::SEND_BURST))
+    }
+
+    pub fn auto_login(&self) -> bool {
+        self.cfg.get("auto_login").and_then(Value::as_bool).unwrap_or(true)
     }
 
     pub fn notifications(&self) -> bool {
@@ -247,6 +264,8 @@ impl App {
         let c = ctx.clone();
         let waker = Arc::new(move || c.request_repaint());
         let mut session = Session::with_client(settings, &user, &pw_hash, &install_id, CLIENT_NAME, Some(waker));
+        let (per_min, burst) = self.send_rate();
+        session.conn.set_rate(per_min, burst);
         session.start();
         session.state.set_active(Some(SERVER));
         session.state.history_root = Some(self.store.dir().join("history"));
@@ -339,6 +358,16 @@ impl App {
     /// Everything that is not drawing: the session's news, alerts, the tray, the title.
     pub fn tick(&mut self, ctx: &egui::Context) {
         self.focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        if let Screen::Login(l) = &mut self.screen {
+            if std::mem::take(&mut l.auto) {
+                self.submit_login(ctx);
+            }
+        }
+        if crate::single::take_show() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
         self.tray_actions(ctx);
         let (muted, notify_on, focused, desktop) = (self.muted(), self.notifications(), self.focused, self.hooks.desktop);
         let (status_lines, status_all) = (self.status_lines(), self.status_notify_all());
@@ -447,6 +476,10 @@ impl App {
                 };
                 dot(ui, presence_color(p.label()));
                 ui.label(text);
+                let queued = self.session().map_or(0, |s| s.conn.queued());
+                if queued > 0 {
+                    ui.weak(format!("({queued} waiting to send, flood protection)"));
+                }
                 if self.muted() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.weak("sounds muted"));
                 }
@@ -474,13 +507,49 @@ impl App {
             }
             Screen::Chat(c) => c.draw(ui),
         }
+        if self.flood_open {
+            let mut open = true;
+            let (mut per_min, mut burst) = self.send_rate();
+            let mut changed = false;
+            egui::Window::new("Flood protection").open(&mut open).collapsible(false).resizable(false).show(&ctx, |ui| {
+                ui.label("Everything barchat sends waits in a queue and goes out at this pace.");
+                ui.label(format!(
+                    "The server disconnects a connection that sends more than {} commands a minute.",
+                    crate::client::SERVER_PER_MIN
+                ));
+                egui::Grid::new("flood").num_columns(2).show(ui, |ui| {
+                    ui.label("Commands a minute");
+                    changed |= ui.add(egui::Slider::new(&mut per_min, 1.0..=crate::client::SERVER_PER_MIN - 1.0).integer()).changed();
+                    ui.end_row();
+                    ui.label("Burst (sent at once)");
+                    changed |= ui.add(egui::Slider::new(&mut burst, 1.0..=per_min.max(1.0)).integer()).changed();
+                    ui.end_row();
+                });
+                if ui.button("Defaults").clicked() {
+                    (per_min, burst) = (crate::client::SEND_PER_MIN, crate::client::SEND_BURST);
+                    changed = true;
+                }
+            });
+            if changed {
+                let (p, b) = crate::client::clamp_rate(per_min, burst);
+                self.cfg.insert("send_per_min".into(), Value::from(p));
+                self.cfg.insert("send_burst".into(), Value::from(b));
+                let _ = self.store.save_config(&self.cfg);
+                if let Some(s) = self.session() {
+                    s.conn.set_rate(p, b);
+                }
+            }
+            self.flood_open = open;
+        }
         if self.about_open {
             let mut open = true;
             egui::Window::new("About barchat").open(&mut open).collapsible(false).resizable(false).show(&ctx, |ui| {
                 ui.heading(CLIENT_NAME);
                 ui.label("Chat for the Beyond All Reason lobby: friends with presence, channels and private messages.");
                 ui.label("Your password is turned into the protocol hash at once and never stored.");
-                ui.hyperlink_to(REPO_URL, REPO_URL);
+                if ui.link(REPO_URL).on_hover_text(REPO_URL).clicked() {
+                    desktop::open_url(REPO_URL);
+                }
                 ui.label("MIT licence.");
             });
             self.about_open = open;
@@ -537,6 +606,19 @@ impl App {
                     self.set_option("to_tray", t);
                 }
                 ui.separator();
+                if ui.button("Flood protection...").clicked() {
+                    self.flood_open = true;
+                    ui.close();
+                }
+                let mut al = self.auto_login();
+                if ui
+                    .checkbox(&mut al, "Log in automatically at startup")
+                    .on_hover_text("With \"Remember me\" ticked at the last login (Windows keeps the password encrypted for your account)")
+                    .changed()
+                {
+                    self.set_option("auto_login", al);
+                }
+                ui.separator();
                 let mut l = self.status_lines();
                 if ui.checkbox(&mut l, "Show friends' status changes in chat").changed() {
                     self.set_option("status_lines", l);
@@ -557,7 +639,10 @@ impl App {
                 if ui.button("About barchat").clicked() {
                     self.about_open = true;
                 }
-                ui.hyperlink_to("Project page", REPO_URL);
+                if ui.button("Project page").on_hover_text(REPO_URL).clicked() {
+                    desktop::open_url(REPO_URL);
+                    ui.close();
+                }
             });
         });
     }
@@ -1045,6 +1130,12 @@ fn draw_line(ui: &mut egui::Ui, line: &Line, me: &str, quote: &mut Option<String
                 ui.ctx().copy_text(rt.text().to_string());
                 ui.close();
             }
+            for u in desktop::urls(&line.text) {
+                if ui.button(format!("Open {u}")).clicked() {
+                    desktop::open_url(&u);
+                    ui.close();
+                }
+            }
         });
     }
 }
@@ -1095,6 +1186,8 @@ pub fn run() -> Result<(), String> {
         Box::new(|cc| {
             let mut app = App::new(Store::default_location(), Hooks { desktop: true });
             let ctx = cc.egui_ctx.clone();
+            let c2 = cc.egui_ctx.clone();
+            crate::single::on_show(move || c2.request_repaint());
             app.tray = Tray::new(move || ctx.request_repaint());
             Ok(Box::new(Shell { app }))
         }),

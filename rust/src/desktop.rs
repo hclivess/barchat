@@ -131,6 +131,50 @@ pub fn icon_rgba(size: u32, dot: Option<Presence>) -> Vec<u8> {
 
 // ------------------------------------------------------------------ notifications
 
+/// Web addresses in a text ("see https://x.y/z." -> "https://x.y/z"), in order, each once.
+pub fn urls(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for w in text.split_whitespace() {
+        let Some(i) = w.find("http://").or_else(|| w.find("https://")) else { continue };
+        let u = w[i..].trim_end_matches(|c: char| ".,;:!?)]}>'\"".contains(c)).to_string();
+        if u.len() > "https://".len() && !out.contains(&u) {
+            out.push(u);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn urls_found_in_text() {
+        assert_eq!(super::urls("see https://x.y/z. and (http://a.b) and https://x.y/z"), ["https://x.y/z", "http://a.b"]);
+        assert!(super::urls("no links, https:// alone").is_empty());
+    }
+}
+
+/// Open a web address in the default browser. Only http(s) addresses, so a link in a chat line
+/// can't start a program or open a file.
+pub fn open_url(url: &str) {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let (verb, file) = (wide("open"), wide(url));
+        // SAFETY: NUL-terminated wide strings that live for the call; SW_SHOWNORMAL = 1.
+        unsafe {
+            ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+}
+
 /// Show a desktop notification. Never blocks the caller.
 pub fn notify(title: &str, body: &str) {
     let (title, body) = (title.to_string(), body.chars().take(240).collect::<String>());

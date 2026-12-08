@@ -226,6 +226,15 @@ impl ChatState {
         }
     }
 
+    /// The server named flooding: say why it happens and what to change.
+    pub fn flood_note(&mut self, text: &str) {
+        if text.to_lowercase().contains("flood") {
+            self.sys(
+                "flood protection: the server got more commands than it allows (200 a minute). barchat queues what you                  send below its limit; lower Options > Flood protection, and check no other barchat or BAR lobby is                  logged in to the same account (each login drops the other, and the reconnects add up)",
+            );
+        }
+    }
+
     pub fn pm_lines(&mut self, user: &str) -> &mut Vec<Line> {
         if !self.pms.contains_key(user) {
             let past = self.history(&format!("@{user}"));
@@ -310,10 +319,12 @@ impl ChatState {
             }
             "MOTD" | "SERVERMSG" => {
                 self.sys(a);
+                self.flood_note(a);
                 ch(&["server"])
             }
             "s.system.disconnect" => {
                 self.sys(&format!("server disconnected us: {a}"));
+                self.flood_note(a);
                 ch(&["server"])
             }
             "s.system.shutdown" => {

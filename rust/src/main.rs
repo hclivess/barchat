@@ -13,6 +13,11 @@ fn main() {
             }
         });
     }
+    // one barchat at a time: two would log in the same account twice and the server drops both
+    // in turn. A second start brings the running one to the front and ends.
+    if !barchat::single::claim() {
+        return;
+    }
     #[cfg(windows)]
     set_app_id();
     if let Err(e) = barchat::gui::run() {
