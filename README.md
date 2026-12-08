@@ -219,7 +219,7 @@ was, and runs with `python -m barchat`. It has no tray, notifications or sounds.
 **0.2.0**
 
 - Rewritten in Rust as one standalone program for Windows, macOS and Linux.
-- Tray icon with presence and a menu.
+- Tray icon with presence and a menu. The window's X minimises it; Quit in the tray or File menu ends it.
 - Notifications and sounds for private messages and mentions, with a mute option.
 - Mentions highlighted. A joined channel comes to the front.
 - Built-in self-test, and a release workflow with per-OS archives and checksums.

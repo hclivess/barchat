@@ -962,8 +962,15 @@ struct Shell {
 impl eframe::App for Shell {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.app.draw(ui);
+        let ctx = ui.ctx().clone();
         if self.app.should_quit() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if self.app.tray.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+            // the window's X keeps barchat running in the tray; Quit (tray or File menu) ends it.
+            // Minimised, not hidden: a hidden window gets no repaints on Windows, so the tray's
+            // Show could never bring it back.
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
     }
 
