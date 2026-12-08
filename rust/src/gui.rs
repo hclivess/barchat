@@ -239,6 +239,7 @@ impl App {
         let mut session = Session::with_client(settings, &user, &pw_hash, &install_id, CLIENT_NAME, Some(waker));
         session.start();
         session.state.set_active(Some(SERVER));
+        session.state.history_root = Some(self.store.dir().join("history"));
         self.screen = Screen::Chat(Box::new(Chat {
             session,
             tabs: vec![SERVER.into()],
@@ -865,16 +866,24 @@ impl Chat {
         }
         // the input line at the bottom, the lines above it
         let input_h = ui.spacing().interact_size.y + 8.0;
+        let mut quote: Option<String> = None;
         let lines_h = (ui.available_height() - input_h).max(40.0);
         egui::ScrollArea::vertical().id_salt(("lines", &key)).max_height(lines_h).min_scrolled_height(lines_h).stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
             let me = self.session.state.me.clone().unwrap_or_default();
             for line in self.lines(&key) {
-                draw_line(ui, line, &me);
+                draw_line(ui, line, &me, &mut quote);
             }
         });
         let mut text = self.inputs.remove(&key).unwrap_or_default();
+        let quoted = quote.is_some();
+        if let Some(q) = quote {
+            text = if text.is_empty() { format!("{q} ") } else { format!("{q} {text}") };
+        }
         let hint = if key == SERVER { "raw protocol command" } else if key.starts_with('#') { "message (/me action, /join name, /leave)" } else { "private message" };
         let r = ui.add(egui::TextEdit::singleline(&mut text).hint_text(hint).desired_width(f32::INFINITY).id_salt(("input", &key)));
+        if quoted {
+            r.request_focus();
+        }
         if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             self.send(&key, &text);
             text.clear();
@@ -972,8 +981,18 @@ fn hhmm(ts: u64) -> String {
     }
 }
 
-/// One line of a conversation; a line from someone else that names us stands out.
-fn draw_line(ui: &mut egui::Ui, line: &Line, me: &str) {
+/// How a quoted line reads in the input: `"<bob> hello" -`, the reply typed after it.
+pub fn quote_of(line: &Line) -> String {
+    let said = match line.kind {
+        Kind::Ex => format!("* {} {}", line.who, line.text),
+        _ => format!("<{}> {}", line.who, line.text),
+    };
+    format!("\"{said}\" -")
+}
+
+/// One line of a conversation; a line from someone else that names us stands out. Right-click:
+/// quote it into the input, or copy it.
+fn draw_line(ui: &mut egui::Ui, line: &Line, me: &str, quote: &mut Option<String>) {
     let t = hhmm(line.ts);
     let job = match line.kind {
         Kind::Say => format!("[{t}] <{}> {}", line.who, line.text),
@@ -990,7 +1009,19 @@ fn draw_line(ui: &mut egui::Ui, line: &Line, me: &str) {
     } else {
         rt
     };
-    ui.add(egui::Label::new(rt).wrap());
+    let r = ui.add(egui::Label::new(rt.clone()).wrap());
+    if line.kind != Kind::Sys {
+        r.context_menu(|ui| {
+            if ui.button("Quote").clicked() {
+                *quote = Some(quote_of(line));
+                ui.close();
+            }
+            if ui.button("Copy").clicked() {
+                ui.ctx().copy_text(rt.text().to_string());
+                ui.close();
+            }
+        });
+    }
 }
 
 // ------------------------------------------------------------------ eframe glue

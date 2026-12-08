@@ -102,6 +102,8 @@ pub struct ChatState {
     pub alerts: Vec<Alert>,
     /// a friend's presence changed after login: (name, what happened, e.g. "started playing"); the GUI drains it
     pub status_events: Vec<(String, String)>,
+    /// where chat history is kept (the account's folder is added after login); None keeps none
+    pub history_root: Option<std::path::PathBuf>,
 }
 
 /// What a change of presence says, as a line: "logged in", "joined a battle room", "started playing"...
@@ -201,8 +203,40 @@ impl ChatState {
         // channels stay (with their history) and are rejoined from `wanted` after the next login
     }
 
+    /// This account's history folder, once logged in.
+    fn history_dir(&self) -> Option<std::path::PathBuf> {
+        Some(self.history_root.as_ref()?.join(self.me.as_deref()?))
+    }
+
+    /// The saved lines of a conversation opened for the first time this run, with a marker after them.
+    fn history(&self, key: &str) -> Vec<Line> {
+        let Some(dir) = self.history_dir() else { return Vec::new() };
+        let mut lines = crate::history::load(&dir, key);
+        if !lines.is_empty() {
+            lines.push(Line::new("", "earlier messages above", Kind::Sys));
+        }
+        lines
+    }
+
+    fn record(&self, key: &str, line: &Line) {
+        if let Some(dir) = self.history_dir() {
+            let _ = crate::history::append(&dir, key, line);
+        }
+    }
+
     pub fn pm_lines(&mut self, user: &str) -> &mut Vec<Line> {
-        self.pms.entry(user.to_string()).or_default()
+        if !self.pms.contains_key(user) {
+            let past = self.history(&format!("@{user}"));
+            self.pms.insert(user.to_string(), past);
+        }
+        self.pms.get_mut(user).expect("inserted above")
+    }
+
+    /// A private line: kept on disk and shown.
+    fn pm_said(&mut self, user: &str, line: Line) {
+        self.pm_lines(user); // the history is read before this line joins it
+        self.record(&format!("@{user}"), &line);
+        push(self.pm_lines(user), line);
     }
 
     // ------------------------------------------------------------ the protocol
@@ -350,7 +384,11 @@ impl ChatState {
             }
             "JOIN" => {
                 let name = a.trim().to_string();
-                let c = self.channels.entry(name.clone()).or_insert_with(|| Channel { name: name.clone(), ..Channel::default() });
+                if !self.channels.contains_key(&name) {
+                    let lines = self.history(&format!("#{name}"));
+                    self.channels.insert(name.clone(), Channel { name: name.clone(), lines, ..Channel::default() });
+                }
+                let c = self.channels.get_mut(&name).expect("inserted above");
                 push(&mut c.lines, Line::new("", &format!("joined #{name}"), Kind::Sys));
                 if !self.wanted.contains(&name) {
                     self.wanted.push(name.clone());
@@ -414,12 +452,12 @@ impl ChatState {
                 // The server echoes what we sent (spring_in.ex SAYPRIVATE -> reply :sent_direct_message)
                 let p = m.split(2);
                 let me = self.me.clone().unwrap_or_else(|| "me".to_string());
-                push(self.pm_lines(&p[0]), Line::new(&me, &p[1], Kind::Say));
+                self.pm_said(&p[0], Line::new(&me, &p[1], Kind::Say));
                 ch(&[&format!("pm:{}", p[0]), "pms"])
             }
             "SAIDPRIVATE" => {
                 let p = m.split(2);
-                push(self.pm_lines(&p[0]), Line::new(&p[0], &p[1], Kind::Say));
+                self.pm_said(&p[0], Line::new(&p[0], &p[1], Kind::Say));
                 self.bump(&format!("@{}", p[0]));
                 self.alerts.push(Alert { key: format!("@{}", p[0]), title: format!("{} (private)", p[0]), body: p[1].clone() });
                 ch(&[&format!("pm:{}", p[0]), "pms", "unread"])
@@ -467,8 +505,13 @@ impl ChatState {
 
     fn said(&mut self, m: &Message, kind: Kind) -> Changed {
         let p = m.split(3);
-        let Some(c) = self.channels.get_mut(&p[0]) else { return Changed::new() };
-        push(&mut c.lines, Line::new(&p[1], &p[2], kind));
+        if !self.channels.contains_key(&p[0]) {
+            return Changed::new();
+        }
+        let line = Line::new(&p[1], &p[2], kind);
+        self.record(&format!("#{}", p[0]), &line);
+        let c = self.channels.get_mut(&p[0]).expect("checked above");
+        push(&mut c.lines, line);
         if self.me.as_deref() != Some(p[1].as_str()) {
             self.bump(&format!("#{}", p[0]));
             if self.me.as_deref().is_some_and(|me| mentions(&p[2], me)) {
@@ -499,6 +542,29 @@ mod tests {
             "left the battle room", "went offline", "logged in"]);
         // carol is not a friend: nothing
         assert!(st.status_events.iter().all(|e| e.0 == "bob"));
+    }
+
+    #[test]
+    fn history_survives_a_restart() {
+        let root = std::env::temp_dir().join(format!("barchat-hist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut st = ChatState::new();
+        st.history_root = Some(root.clone());
+        feed(&mut st, &["ACCEPTED alice", "JOIN main", "SAID main bob hello there", "SAIDEX main bob waves",
+            "SAIDPRIVATE bob psst", "SAYPRIVATE bob hi"]);
+        let mut again = ChatState::new();
+        again.history_root = Some(root.clone());
+        feed(&mut again, &["ACCEPTED alice", "JOIN main", "SAIDPRIVATE bob back"]);
+        let chan: Vec<&str> = again.channels["main"].lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(chan, ["hello there", "waves", "earlier messages above", "joined #main"]);
+        let pm: Vec<&str> = again.pms["bob"].iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(pm, ["psst", "hi", "earlier messages above", "back"]);
+        // another account sees none of it
+        let mut other = ChatState::new();
+        other.history_root = Some(root.clone());
+        feed(&mut other, &["ACCEPTED carol", "JOIN main"]);
+        assert_eq!(other.channels["main"].lines.len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn feed(st: &mut ChatState, lines: &[&str]) {

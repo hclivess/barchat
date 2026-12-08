@@ -4,6 +4,7 @@
 pub mod client;
 pub mod desktop;
 pub mod gui;
+pub mod history;
 pub mod protocol;
 pub mod selftest;
 pub mod state;

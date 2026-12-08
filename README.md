@@ -72,6 +72,8 @@ Type your own BAR username and password. The defaults are `server4.beyondallreas
 
 They are kept in `config.json` in the settings folder, which never holds a secret.
 
+Chat history is kept in the same folder, under `history/<account>/`: one file per channel (`chan_<name>.jsonl`) and per private chat (`pm_<user>.jsonl`), one message per line, appended as messages arrive. Reopening a conversation shows its last 2000 messages. Only messages and /me actions are kept, not system lines. Delete the folder to forget it.
+
 ### Environment
 
 | Variable | What it does |
@@ -153,7 +155,7 @@ The demo above is recorded with
 | Protocol | SpringRTS lobby protocol, text lines over TCP | [teiserver `spring_in.ex`](https://github.com/beyond-all-reason/teiserver/blob/main/lib/teiserver/protocols/spring/spring_in.ex), [`spring_out.ex`](https://github.com/beyond-all-reason/teiserver/blob/main/lib/teiserver/protocols/spring/spring_out.ex), [protocol description](https://springrts.com/dl/LobbyProtocol/ProtocolDescription.html) |
 | TLS | Teiserver supports `STLS` on 8200 and direct TLS on 8201 **when configured** ([`config.exs`](https://github.com/beyond-all-reason/teiserver/blob/main/config/config.exs) listeners, `SpringTcpServer.can_use_tls?`). On server4 today it is not: a probe (greeting and `STLS` only, no login) got `s.system.disconnect Terminate` for `STLS`, and port 8201 refuses connections. The official client (Chobby) also connects in plain TCP ([`interface_shared.lua`](https://github.com/beyond-all-reason/BYAR-Chobby/blob/master/libs/liblobby/lobby/interface_shared.lua) `Connect`). | see left |
 | Tachyon | The new protocol, used only by the pre-release [bar-lobby](https://github.com/beyond-all-reason/bar-lobby) ("the production server (server4) isn't setup for the new client"). Not used here. | bar-lobby README |
-| Login | `LOGIN user base64(md5(password)) 0 * barchat 0.3.0\t<install id>`. Teiserver refuses a login whose second tab field is empty or `0 0` ("LobbyHash/UserID missing in login", [`login.ex`](https://github.com/beyond-all-reason/teiserver/blob/main/lib/teiserver/account/login.ex)). Chobby puts hashes of the MAC address and system info there ([`lobby.lua`](https://github.com/beyond-all-reason/BYAR-Chobby/blob/master/libs/liblobby/lobby/lobby.lua) `self.agent`); barchat puts a random per-install id (`barchat-<uuid>`), which says nothing about your hardware. | see left |
+| Login | `LOGIN user base64(md5(password)) 0 * barchat 0.4.0\t<install id>`. Teiserver refuses a login whose second tab field is empty or `0 0` ("LobbyHash/UserID missing in login", [`login.ex`](https://github.com/beyond-all-reason/teiserver/blob/main/lib/teiserver/account/login.ex)). Chobby puts hashes of the MAC address and system info there ([`lobby.lua`](https://github.com/beyond-all-reason/BYAR-Chobby/blob/master/libs/liblobby/lobby/lobby.lua) `self.agent`); barchat puts a random per-install id (`barchat-<uuid>`), which says nothing about your hardware. | see left |
 | Rate limit | 200 commands a minute per connection, else "Flood protection" disconnect (`teiserver_configs.ex`, `spring_tcp_server.ex flood_protect?`). barchat sends at most 120 a minute (burst 20). Messages are cut to 256 characters (the server keeps 257). | see left |
 | Keepalive | the server drops a connection silent for 120 s (`config.exs heartbeat_timeout`); Chobby PINGs every 30 s. barchat PINGs after 30 s without sending, and treats 75 s without any reply as a drop. | see left |
 | Login attempts | 3 per refresh window (`system.Login limit count`). barchat reconnects after a drop with backoff 15 s doubling to 5 min, and never retries a refused login. | see left |
@@ -179,7 +181,7 @@ Used commands: `LOGIN`, `PING`, `EXIT`, `STLS`, `CHANNELS`, `JOIN`, `LEAVE`, `SA
 - On Windows, "Remember me" keeps the username and the protocol hash (what LOGIN needs) in
   `remember.bin`, encrypted with DPAPI for your Windows account. On macOS and Linux it keeps only
   the username. "Forget saved login" deletes it.
-- Nothing is written to log files. Notifications show the sender and the line, and nothing leaves
+- Chat history stays in your settings folder (see *Settings*); nothing else is written to log files. Notifications show the sender and the line, and nothing leaves
   your machine except the lobby connection.
 
 ## Not implemented
@@ -215,6 +217,11 @@ they have not been tried by hand.
 was, and runs with `python -m barchat`. It has no tray, notifications or sounds.
 
 ## Changes
+
+**0.4.0**
+
+- Chat history: channels and private chats are saved and come back when you reopen them.
+- Quoting: right-click a line > Quote puts it in the input, your reply after it. Copy copies the line.
 
 **0.3.0**
 
