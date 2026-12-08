@@ -29,7 +29,8 @@ fn main() {
 /// Group our windows and notifications under our own name in the taskbar.
 #[cfg(windows)]
 fn set_app_id() {
-    let id: Vec<u16> = "hclivess.barchat\0".encode_utf16().collect();
+    barchat::desktop::register_app_id(barchat::store::Store::default_location().dir());
+    let id: Vec<u16> = barchat::desktop::APP_ID.encode_utf16().chain(Some(0)).collect();
     // SAFETY: a NUL-terminated wide string that lives for the call.
     unsafe {
         windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(id.as_ptr());

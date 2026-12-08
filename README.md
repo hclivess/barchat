@@ -73,6 +73,7 @@ Type your own BAR username and password. The defaults are `server4.beyondallreas
 | Flood protection: commands a minute, burst | Options > Flood protection... | 120, 20 (the server allows 200 a minute) |
 | Notifications | Options | on |
 | Mute sounds | Options, or the tray menu | off |
+| Show only online players (offline friends and private chats leave the lists, except a chat in view or with unread messages) | Options | off |
 | Show friends' status changes in chat | Options | on |
 | Notify me of every friend's status change | Options | off (only the friends you pick: right-click a friend > Notify me when their status changes) |
 
@@ -225,6 +226,11 @@ they have not been tried by hand.
 was, and runs with `python -m barchat`. It has no tray, notifications or sounds.
 
 ## Changes
+
+**0.5.5**
+
+- Options > Show only online players: offline friends and private chats leave the contact lists. A private chat open in view or with unread messages stays. The Friends header still counts all friends.
+- Notifications came as "Windows PowerShell" with its icon: they were sent under PowerShell's app id. barchat now registers its own (`HKCU\Software\Classes\AppUserModelId\hclivess.barchat`, with its name and the icon written to the settings folder) and sends them under it.
 
 **0.5.4**
 

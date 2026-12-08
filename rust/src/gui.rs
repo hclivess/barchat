@@ -73,6 +73,8 @@ struct Chat {
     /// friends whose status changes (logged in, battle room, playing, offline) come as notifications
     watch: std::collections::BTreeSet<String>,
     watch_dirty: bool,
+    /// Options > Show only online players, copied from the settings each frame
+    online_only: bool,
 }
 
 enum Screen {
@@ -153,6 +155,11 @@ impl App {
     }
 
     /// log in under a name teiserver sends every player's status to (see client::STATUS_CLIENT_NAME)
+    /// the contact lists leave out offline friends and private chats (see `ChatState::hidden_offline`)
+    pub fn online_only(&self) -> bool {
+        self.cfg.get("online_only").and_then(Value::as_bool).unwrap_or(false)
+    }
+
     pub fn all_statuses(&self) -> bool {
         self.cfg.get("all_statuses").and_then(Value::as_bool).unwrap_or(true)
     }
@@ -308,6 +315,7 @@ impl App {
                 .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
                 .unwrap_or_default(),
             watch_dirty: false,
+            online_only: false,
         }));
     }
 
@@ -390,9 +398,11 @@ impl App {
         self.tray_actions(ctx);
         let (muted, notify_on, focused, desktop) = (self.muted(), self.notifications(), self.focused, self.hooks.desktop);
         let (status_lines, status_all) = (self.status_lines(), self.status_notify_all());
+        let online_only = self.online_only();
         let mut back_to_login: Option<String> = None;
         if let Screen::Chat(c) = &mut self.screen {
             c.session.state.status_lines = status_lines;
+            c.online_only = online_only;
             let changed = c.session.pump();
             for k in &changed {
                 if let Some(name) = k.strip_prefix("chan:") {
@@ -675,6 +685,14 @@ impl App {
                     self.set_option("all_statuses", st);
                 }
                 ui.separator();
+                let mut oo = self.online_only();
+                if ui
+                    .checkbox(&mut oo, "Show only online players")
+                    .on_hover_text("Offline friends and private chats are left out of the lists, except a chat open in view or with unread messages")
+                    .changed()
+                {
+                    self.set_option("online_only", oo);
+                }
                 let mut l = self.status_lines();
                 if ui.checkbox(&mut l, "Show friends' status changes in chat").changed() {
                     self.set_option("status_lines", l);
@@ -907,6 +925,8 @@ impl Chat {
         friends.sort_by_key(|n| (PRESENCE_ORDER.iter().position(|p| *p == st.presence(n)).unwrap_or(9), n.to_lowercase()));
         let online = st.friends.iter().filter(|n| st.users.contains_key(*n)).count();
         let header = format!("Friends ({online}/{} online)", st.friends.len());
+        let only = self.online_only;
+        friends.retain(|n| !(only && st.hidden_offline(n)));
         egui::CollapsingHeader::new(header).id_salt("friends").default_open(true).show(ui, |ui| {
             for n in friends {
                 let p = self.session.state.presence(&n);
@@ -959,7 +979,8 @@ impl Chat {
                 });
             }
         });
-        let pms: Vec<String> = self.session.state.pms.keys().cloned().collect();
+        let pms: Vec<String> =
+            self.session.state.pms.keys().filter(|n| !(only && self.session.state.hidden_offline(n))).cloned().collect();
         egui::CollapsingHeader::new("Private chats").id_salt("pms").default_open(true).show(ui, |ui| {
             for n in pms {
                 let p = self.session.state.presence(&n);

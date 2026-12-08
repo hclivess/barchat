@@ -327,7 +327,47 @@ pub fn notify(title: &str, body: &str) {
 
 #[cfg(any(windows, target_os = "linux"))]
 fn notify_blocking(title: &str, body: &str) {
-    let _ = notify_rust::Notification::new().appname("barchat").summary(title).body(body).show();
+    let mut n = notify_rust::Notification::new();
+    n.appname("barchat").summary(title).body(body);
+    // without our own app id, notify-rust sends Windows toasts as PowerShell (its name and icon on every toast)
+    #[cfg(windows)]
+    n.app_id(APP_ID);
+    let _ = n.show();
+}
+
+/// Our AppUserModelID: the taskbar groups our windows under it, and toasts carry its name and icon.
+#[cfg(windows)]
+pub const APP_ID: &str = "hclivess.barchat";
+
+/// Windows shows a toast from an unpackaged program under its own name only when the app id is registered for
+/// the user: `HKCU\Software\Classes\AppUserModelId\<id>` with `DisplayName` and `IconUri` (a file path, so the
+/// icon is written into the settings folder). Done at every start, so a moved settings folder follows.
+#[cfg(windows)]
+pub fn register_app_id(dir: &std::path::Path) {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    };
+    let icon = dir.join("icon.png");
+    if std::fs::read(&icon).ok().as_deref() != Some(ICON_PNG) {
+        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::write(&icon, ICON_PNG);
+    }
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let key = wide(&format!("Software\\Classes\\AppUserModelId\\{APP_ID}"));
+    let mut h: HKEY = std::ptr::null_mut();
+    // SAFETY: NUL-terminated wide strings that outlive each call; the key is closed before returning.
+    unsafe {
+        let made = RegCreateKeyExW(HKEY_CURRENT_USER, key.as_ptr(), 0, std::ptr::null(), REG_OPTION_NON_VOLATILE, KEY_SET_VALUE,
+            std::ptr::null(), &mut h, std::ptr::null_mut());
+        if made != 0 {
+            return;
+        }
+        for (name, value) in [("DisplayName", "barchat".to_string()), ("IconUri", icon.to_string_lossy().into_owned())] {
+            let (n, v) = (wide(name), wide(&value));
+            RegSetValueExW(h, n.as_ptr(), 0, REG_SZ, v.as_ptr().cast(), (v.len() * 2) as u32);
+        }
+        RegCloseKey(h);
+    }
 }
 
 #[cfg(target_os = "macos")]

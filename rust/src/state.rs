@@ -195,6 +195,13 @@ impl ChatState {
         }
     }
 
+    /// With "Show only online players" on, a contact is left out of the lists while offline, unless a private
+    /// chat with them is open in view or has unread messages (those are never hidden).
+    pub fn hidden_offline(&self, name: &str) -> bool {
+        let key = format!("@{name}");
+        self.presence(name) == "offline" && !self.unread.contains_key(&key) && self.active.as_deref() != Some(key.as_str())
+    }
+
     pub fn set_active(&mut self, key: Option<&str>) {
         self.active = key.map(str::to_string);
         if let Some(k) = key {
@@ -585,6 +592,19 @@ mod tests {
             "left the battle room", "went offline", "logged in"]);
         // carol is not a friend: nothing
         assert!(st.status_events.iter().all(|e| e.0 == "bob"));
+    }
+
+    #[test]
+    fn offline_contacts_hide_unless_unread_or_in_view() {
+        let mut st = ChatState::new();
+        feed(&mut st, &["ACCEPTED alice", "FRIENDLISTBEGIN", "FRIENDLIST userName=bob", "FRIENDLIST userName=carol",
+            "FRIENDLIST userName=dave", "FRIENDLISTEND", "ADDUSER bob XX 101 barchat", "LOGININFOEND"]);
+        assert!(!st.hidden_offline("bob"));
+        assert!(st.hidden_offline("carol"));
+        st.unread.insert("@dave".into(), 1);
+        assert!(!st.hidden_offline("dave"));
+        st.set_active(Some("@carol"));
+        assert!(!st.hidden_offline("carol"));
     }
 
     #[test]
