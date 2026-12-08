@@ -1,47 +1,149 @@
-# barchat 0.1
+# barchat
 
-A small ICQ-style chat client for the Beyond All Reason lobby: a contacts tree (friends with
-presence, friend requests, channels, private chats, unread counts) and conversation tabs.
-Python 3.12, standard library only (tkinter, socket, ssl, ctypes).
+**Chat on the Beyond All Reason lobby without starting the game.** A small ICQ-style window: your
+friends with their presence, friend requests, channels, private chats and unread counts, in one
+standalone program for Windows, macOS and Linux.
 
-## Run
+![barchat](docs/thumb.png)
+
+![barchat in use: logging in, joining #main, talking, a private message, a friend request, away](docs/demo.gif)
+
+*Recorded against the local fake server (`tests/fake_server.py`) with its demo users alice, bob and
+carol. No real account or server was used.*
+
+## What it does
+
+- **Contacts tree**: friends with presence (online, in game, away, offline), friend requests with
+  Accept and Decline, your channels, your private chats. Unread counts show on each.
+- **Conversation tabs** for channels and private chats, with the channel's member list beside them.
+  You can use `/me` actions, `/join name` and `/leave`, and send raw protocol lines from the *server* tab.
+- **Tray icon** that shows your presence (green online, yellow away, grey offline), with a menu:
+  Show, Online, Away, Mute sounds, Log out, Quit.
+- **Notifications and sounds** for private messages and for lines that mention your name. They
+  stay quiet while you are already looking at that conversation. Both can be switched off (Options).
+- **Stays connected**: it sends a PING after 30 s of silence and treats 75 s without a reply as a
+  drop. It then reconnects with a backoff from 15 s doubling up to 5 min, rejoins your channels and
+  keeps the history. It never retries a refused login.
+- **Polite to the server**: at most 120 commands a minute (bursts of 20), messages cut at 256
+  characters, line breaks stripped (no command injection).
+
+## Install
+
+**Release binary (recommended).** Download the archive for your system from the
+[releases](../../releases): `barchat-<version>-windows-x64.zip`, `-linux-x64.tar.gz` or
+`-macos-arm64.tar.gz`. Unpack it and run `barchat` (`barchat.exe` on Windows). It is one file and
+needs no installer. Settings go to `%APPDATA%\barchat` (Windows), `~/Library/Application
+Support/barchat` (macOS) or `~/.config/barchat` (Linux).
+
+**From source.** Install [Rust](https://rustup.rs), then:
 
 ```
-cd C:\Users\cyphernormie\barchat
-python -m barchat
+cd rust
+cargo build --release
+./target/release/barchat        # target\release\barchat.exe on Windows
 ```
 
-Type your own BAR username and password. Defaults: `server4.beyondallreason.info`, port `8200`,
-encryption `none` (see below why).
+On Linux the window and tray need `libxkbcommon`, `libgl1`, the xcb libraries and D-Bus (on
+Debian/Ubuntu: `libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev
+libgl1-mesa-dev libdbus-1-dev`). The tray uses the StatusNotifierItem protocol (KDE, and GNOME with
+the AppIndicator extension).
 
-- Double-click a friend or private chat to open it, a channel to switch to it.
-- Right-click a friend request to accept or decline; right-click a friend to message or unfriend.
-- "Join channel" lists the server's channels (or type a name). "Close tab" leaves the channel.
-- In a channel, `/me text` sends an action (SAYEX). The *server* tab sends raw protocol lines.
-- Logging in here signs out any other session of the same account (Teiserver disconnects the older
-  one: `login.ex`, "Already logged in"), e.g. your running BAR lobby.
+## Using it
 
-Try it offline against the fake server:
+Type your own BAR username and password. The defaults are `server4.beyondallreason.info`, port
+`8200`, encryption `none` (see *Protocol and server* for why).
 
-```
-python tests/fake_server.py --port 8200          # users alice/alice, bob/bob, carol/carol
-python -m barchat                                # server 127.0.0.1, port 8200
-```
+- Double-click a friend, a channel or a private chat to open it. Double-click a member in the
+  member list to message them.
+- Right-click a friend to message or unfriend them. Accept or decline requests in place.
+- **Chat > Join channel...** lists the server's channels, or you can type a name.
+- Closing a channel's tab leaves the channel.
+- Logging in here signs out any other session of the same account, such as a running BAR lobby.
+  Teiserver disconnects the older session ("Already logged in").
+
+## Settings
+
+| Setting | Where | Default |
+|---|---|---|
+| Server, port, encryption (`none`, `stls`, `tls`) | login screen | `server4.beyondallreason.info`, `8200`, `none` |
+| Remember me | login screen | off |
+| Notifications | Options | on |
+| Mute sounds | Options, or the tray menu | off |
+
+They are kept in `config.json` in the settings folder, which never holds a secret.
+
+### Environment
+
+| Variable | What it does |
+|---|---|
+| `BARCHAT_HOME` | use this folder for settings instead of the default |
+| `BARCHAT_SELFTEST=host:port` | run the built-in self-test against a fake server on this machine (loopback only), print the result and exit 0/1. It needs no window. |
+
+## Tips
+
+- Lines that mention your name are drawn in bold blue and raise a notification.
+- Try it offline first: `python tests/fake_server.py --port 8200` (users alice/alice, bob/bob,
+  carol/carol), then log in to `127.0.0.1` port `8200`.
+- **Options > Play the sounds** lets you hear the two notification sounds.
+
+## Windows says the app is not safe
+
+The release binaries are not code-signed yet, so Windows SmartScreen warns about an unknown
+publisher the first time. Choose **More info > Run anyway**. To check the download, compare its
+SHA-256 with the `.sha256` file next to it in the release (`certutil -hashfile barchat-...zip
+SHA256`). You can also build it yourself from source (above). The release workflow signs the
+Windows build as soon as a certificate (`WINDOWS_PFX_BASE64`, `WINDOWS_PFX_PASSWORD`) or SignPath is
+configured.
+
+On macOS, an unsigned app is blocked by Gatekeeper the first time. Right-click it and choose
+**Open**, or run `xattr -d com.apple.quarantine barchat`.
+
+## Building and releasing
+
+`.github/workflows/build.yml` runs on every tag (and on demand) for Windows x64, Linux x64 and
+macOS arm64. For each system it runs:
+
+1. clippy with warnings as errors
+2. the tests
+3. the release build
+4. the **built binary's self-test** against the fake server
+5. packing `barchat-<version>-<os>-<arch>` with the README, the licence and the icon, plus a `.sha256`
+6. attaching the archives to the GitHub release
 
 ## Tests
 
 ```
-python -m unittest discover -s tests -v
+cd rust
+cargo test
 ```
 
-18 tests, about 14 s, nothing touches the real server: protocol unit tests (password hash,
-LOGIN line against Teiserver's own regex, CLIENTSTATUS bits, line parsing, no newline injection,
-message splitting), full sessions against `tests/fake_server.py` (login and the client string,
-wrong password not retried, channels with join/leave/members/unread/`/me`/join refused, private
-messages with the server's echo, friends' presence online/in game/away/offline, friend request
-then accept/unfriend, PING keepalive, reconnect after a drop that rejoins channels and keeps
-history, rate limiting), STLS upgrade with a throwaway self-signed certificate (skipped without
-`openssl`), DPAPI "remember me" round trip, and a GUI smoke test driving the real window.
+There are 24 tests, taking about 3 s, and none of them touches the real server.
+
+- **Protocol unit tests**: password hash, LOGIN line, CLIENTSTATUS bits, line parsing, no newline
+  injection, message splitting.
+- **State tests**: presence, unread counts, bounded history, whole-word mentions.
+- **Store tests**: `config.json` holds no secret, the install id is stable, and on Windows the
+  DPAPI "remember me" round trip works.
+- **Full sessions against the Python fake server** (`tests/fake_server.py`, driven by
+  `rust/tests/fake_ctl.py`):
+  - login, where only the hash is sent and the client is named
+  - a wrong password, which is never retried
+  - channels: join, leave, members, unread, `/me`, a refused join
+  - private messages both ways, with the server's echo
+  - friends' presence, a friend request then accept and unfriend, and away
+  - the PING keepalive
+  - a reconnect that rejoins channels and keeps the history
+  - the rate cap
+  - an STLS upgrade with a throwaway CA, where a certificate from another CA is refused (needs `openssl`)
+  - STLS refused by a plain server
+- **The interface itself, driven headless**: it logs in, joins, sees a message, gets a PM, answers,
+  sends `/me` and logs out. It refuses any target but this machine.
+
+`python -m unittest discover -s tests -v` runs the Python reference version's 18 tests.
+
+The demo above is recorded with
+`cargo run --release --example record_demo -- <fake server port> <frames dir>`, then
+`python tools/make_gif.py <frames dir> 120`.
 
 ## Protocol and server (researched 2026-12-08)
 
@@ -51,7 +153,7 @@ history, rate limiting), STLS upgrade with a throwaway self-signed certificate (
 | Protocol | SpringRTS lobby protocol, text lines over TCP | [teiserver `spring_in.ex`](https://github.com/beyond-all-reason/teiserver/blob/main/lib/teiserver/protocols/spring/spring_in.ex), [`spring_out.ex`](https://github.com/beyond-all-reason/teiserver/blob/main/lib/teiserver/protocols/spring/spring_out.ex), [protocol description](https://springrts.com/dl/LobbyProtocol/ProtocolDescription.html) |
 | TLS | Teiserver supports `STLS` on 8200 and direct TLS on 8201 **when configured** ([`config.exs`](https://github.com/beyond-all-reason/teiserver/blob/main/config/config.exs) listeners, `SpringTcpServer.can_use_tls?`). On server4 today it is not: a probe (greeting and `STLS` only, no login) got `s.system.disconnect Terminate` for `STLS`, and port 8201 refuses connections. The official client (Chobby) also connects in plain TCP ([`interface_shared.lua`](https://github.com/beyond-all-reason/BYAR-Chobby/blob/master/libs/liblobby/lobby/interface_shared.lua) `Connect`). | see left |
 | Tachyon | The new protocol, used only by the pre-release [bar-lobby](https://github.com/beyond-all-reason/bar-lobby) ("the production server (server4) isn't setup for the new client"). Not used here. | bar-lobby README |
-| Login | `LOGIN user base64(md5(password)) 0 * barchat 0.1\t<install id>`. Teiserver refuses a login whose second tab field is empty or `0 0` ("LobbyHash/UserID missing in login", [`login.ex`](https://github.com/beyond-all-reason/teiserver/blob/main/lib/teiserver/account/login.ex)). Chobby puts hashes of the MAC address and system info there ([`lobby.lua`](https://github.com/beyond-all-reason/BYAR-Chobby/blob/master/libs/liblobby/lobby/lobby.lua) `self.agent`); barchat puts a random per-install id (`barchat-<uuid>`), which says nothing about your hardware. | see left |
+| Login | `LOGIN user base64(md5(password)) 0 * barchat 0.2.0\t<install id>`. Teiserver refuses a login whose second tab field is empty or `0 0` ("LobbyHash/UserID missing in login", [`login.ex`](https://github.com/beyond-all-reason/teiserver/blob/main/lib/teiserver/account/login.ex)). Chobby puts hashes of the MAC address and system info there ([`lobby.lua`](https://github.com/beyond-all-reason/BYAR-Chobby/blob/master/libs/liblobby/lobby/lobby.lua) `self.agent`); barchat puts a random per-install id (`barchat-<uuid>`), which says nothing about your hardware. | see left |
 | Rate limit | 200 commands a minute per connection, else "Flood protection" disconnect (`teiserver_configs.ex`, `spring_tcp_server.ex flood_protect?`). barchat sends at most 120 a minute (burst 20). Messages are cut to 256 characters (the server keeps 257). | see left |
 | Keepalive | the server drops a connection silent for 120 s (`config.exs heartbeat_timeout`); Chobby PINGs every 30 s. barchat PINGs after 30 s without sending, and treats 75 s without any reply as a drop. | see left |
 | Login attempts | 3 per refresh window (`system.Login limit count`). barchat reconnects after a drop with backoff 15 s doubling to 5 min, and never retries a refused login. | see left |
@@ -67,34 +169,61 @@ Used commands: `LOGIN`, `PING`, `EXIT`, `STLS`, `CHANNELS`, `JOIN`, `LEAVE`, `SA
 
 ## Security and privacy
 
-- **The connection is not encrypted on server4**, the same as the official client: the password
-  hash (unsalted base64 MD5) crosses the network in clear and is replayable by anyone who can read
-  your traffic. If the server enables TLS, choose `stls` (or `tls` on its TLS port) on the login
-  screen; barchat verifies the certificate and refuses to log in if `STLS` is refused.
-- The plain password is never stored, logged or sent: it is hashed at once and the field cleared.
-- "Remember me" (Windows): `%APPDATA%\barchat\remember.bin` holds the username and the protocol
-  hash (what LOGIN needs), encrypted with Windows DPAPI for your Windows account. Elsewhere it keeps
-  only the username. "Forget saved login" deletes it. `%APPDATA%\barchat\config.json` keeps the
-  server settings, the install id and (with "remember me") the username, never a secret.
-- Nothing is written to log files. `BARCHAT_HOME` moves the settings folder (the tests use a temp one).
+- **The connection is not encrypted on server4**, and neither is the official client's. The
+  password hash (unsalted base64 MD5) crosses the network in the clear, and anyone who can read
+  your traffic can replay it. If the server enables TLS, choose `stls` (or `tls` on its TLS port)
+  on the login screen. barchat then verifies the certificate, and refuses to log in if `STLS` is
+  refused.
+- The plain password is never stored, logged or sent. It is hashed the moment you press Log in, and
+  the field is wiped.
+- On Windows, "Remember me" keeps the username and the protocol hash (what LOGIN needs) in
+  `remember.bin`, encrypted with DPAPI for your Windows account. On macOS and Linux it keeps only
+  the username. "Forget saved login" deletes it.
+- Nothing is written to log files. Notifications show the sender and the line, and nothing leaves
+  your machine except the lobby connection.
 
 ## Not implemented
 
-Battle rooms (hosting, joining, battle status, starting games), registration and password or email
-changes, accepting the user agreement (log in once with the official client for that), ignore and
-block lists, chat history from the server (Teiserver keeps none for the Spring protocol), the
-Tachyon protocol, Steam login, notifications or sounds, and showing users' countries or ranks
-beyond what CLIENTSTATUS gives. The login queue (`QUEUED`) is shown and waited out, untested
-against the real server.
+- Battle rooms: hosting, joining, battle status, starting games.
+- Registration, and password or email changes.
+- Accepting the user agreement. Log in once with the official client for that.
+- Ignore and block lists.
+- Chat history from the server. Teiserver keeps none for the Spring protocol.
+- The Tachyon protocol and Steam login.
+- Countries or ranks beyond what CLIENTSTATUS gives.
+
+The login queue (`QUEUED`) is shown and waited out, but it is untested against the real server.
+On macOS and Linux the tray, notifications and sounds compile and are built by the workflow, but
+they have not been tried by hand.
 
 ## Files
 
-- `barchat/protocol.py` - line parsing and command building (pure)
-- `barchat/state.py` - users, presence, channels, PMs, friends, unread counts
-- `barchat/client.py` - connection thread: connect, STLS, login, rate-limited send, PING, reconnect
-- `barchat/store.py` - settings, install id, DPAPI "remember me"
-- `barchat/gui.py` - the tkinter window
-- `tests/fake_server.py`, `tests/test_barchat.py`
+- `rust/src/protocol.rs`: line parsing and command building (pure)
+- `rust/src/state.rs`: users, presence, channels, PMs, friends, unread counts, mentions
+- `rust/src/client.rs`: the connection thread (connect, STLS/TLS, login, rate-limited send,
+  PING, reconnect) and the session
+- `rust/src/store.rs`: settings, install id, DPAPI "remember me"
+- `rust/src/gui.rs`: the window (egui)
+- `rust/src/desktop.rs`: tray, notifications, sounds, the icon with its presence dot
+- `rust/src/selftest.rs`: the built-in self-test
+- `rust/assets/*.wav`: the two sounds, made by `tools/make_sounds.py`
+- `icon.png`, `icon.ico`: made by `tools/make_icon.py`
 
-Why tkinter and not a local web page: it ships with Python, needs no HTTP server, no browser,
-no JavaScript and no open local port, and one process holds the socket and the window.
+### The Python reference version
+
+`barchat/` is the first version: Python 3.12, standard library only (tkinter). It is kept as it
+was, and runs with `python -m barchat`. It has no tray, notifications or sounds.
+
+## Changes
+
+**0.2.0**
+
+- Rewritten in Rust as one standalone program for Windows, macOS and Linux.
+- Tray icon with presence and a menu.
+- Notifications and sounds for private messages and mentions, with a mute option.
+- Mentions highlighted. A joined channel comes to the front.
+- Built-in self-test, and a release workflow with per-OS archives and checksums.
+
+**0.1**
+
+- The Python/tkinter version.
