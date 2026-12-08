@@ -144,11 +144,11 @@ impl ChatState {
         push(&mut self.server, Line::new("", text, Kind::Sys));
     }
 
-    /// offline | online | away | in battle room | in game.
+    /// offline | online | away | in battle room | playing (in a running game).
     pub fn presence(&self, name: &str) -> &'static str {
         match self.users.get(name) {
             None => "offline",
-            Some(u) if u.status.in_game => "in game",
+            Some(u) if u.status.in_game => "playing",
             Some(u) if u.battle.is_some() => "in battle room",
             Some(u) if u.status.away => "away",
             Some(_) => "online",
@@ -449,7 +449,7 @@ mod tests {
     fn presence_unread_and_lists() {
         let mut st = ChatState::new();
         feed(&mut st, &["ACCEPTED alice", "ADDUSER bob XX 101 barchat 0.1", "CLIENTSTATUS bob 1", "LOGININFOEND"]);
-        assert_eq!(st.presence("bob"), "in game");
+        assert_eq!(st.presence("bob"), "playing");
         assert_eq!(st.presence("carol"), "offline");
         feed(&mut st, &["CLIENTSTATUS bob 2"]);
         assert_eq!(st.presence("bob"), "away");

@@ -13,7 +13,7 @@ carol. No real account or server was used.*
 
 ## What it does
 
-- **Contacts tree**: friends with presence (online, in game, away, offline), friend requests with
+- **Contacts tree**: friends with presence (playing, in a battle room, online, away, offline), friend requests with
   Accept and Decline, your channels, your private chats. Unread counts show on each.
 - **Conversation tabs** for channels and private chats, with the channel's member list beside them.
   You can use `/me` actions, `/join name` and `/leave`, and send raw protocol lines from the *server* tab.
@@ -219,7 +219,7 @@ was, and runs with `python -m barchat`. It has no tray, notifications or sounds.
 **0.2.0**
 
 - Rewritten in Rust as one standalone program for Windows, macOS and Linux.
-- Tray icon with presence and a menu. The window's X minimises it; Quit in the tray or File menu ends it.
+- Tray icon with presence and a menu. The window's X minimises it to the tray (Options > Minimize to tray, on by default); Quit in the tray or File menu ends it.
 - Notifications and sounds for private messages and mentions, with a mute option.
 - Mentions highlighted. A joined channel comes to the front.
 - Built-in self-test, and a release workflow with per-OS archives and checksums.

@@ -21,12 +21,12 @@ pub fn presence_color(p: &str) -> Color32 {
         "online" => Color32::from_rgb(0x1a, 0x8f, 0x1a),
         "away" => Color32::from_rgb(0xc0, 0x8a, 0x00),
         "in battle room" => Color32::from_rgb(0x2a, 0x6f, 0xc0),
-        "in game" => Color32::from_rgb(0xb0, 0x2a, 0x2a),
+        "playing" => Color32::from_rgb(0xb0, 0x2a, 0x2a),
         _ => Color32::from_rgb(0x88, 0x88, 0x88),
     }
 }
 
-const PRESENCE_ORDER: [&str; 5] = ["in game", "in battle room", "online", "away", "offline"];
+const PRESENCE_ORDER: [&str; 5] = ["playing", "in battle room", "online", "away", "offline"];
 const SERVER: &str = "server";
 
 /// The login form. The password lives here only until "Log in" turns it into the protocol hash.
@@ -108,6 +108,11 @@ impl App {
 
     pub fn muted(&self) -> bool {
         self.cfg.get("mute").and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    /// the window's X minimises to the tray (default) instead of quitting
+    pub fn to_tray(&self) -> bool {
+        self.cfg.get("to_tray").and_then(Value::as_bool).unwrap_or(true)
     }
 
     pub fn notifications(&self) -> bool {
@@ -492,6 +497,10 @@ impl App {
                 let mut m = self.muted();
                 if ui.checkbox(&mut m, "Mute sounds").changed() {
                     self.set_option("mute", m);
+                }
+                let mut t = self.to_tray();
+                if ui.checkbox(&mut t, "Minimize to tray when the window is closed").changed() {
+                    self.set_option("to_tray", t);
                 }
                 if ui.button("Play the sounds").clicked() && self.hooks.desktop {
                     desktop::play(Sound::Pm);
@@ -965,7 +974,7 @@ impl eframe::App for Shell {
         let ctx = ui.ctx().clone();
         if self.app.should_quit() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        } else if self.app.tray.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+        } else if self.app.tray.is_some() && self.app.to_tray() && ctx.input(|i| i.viewport().close_requested()) {
             // the window's X keeps barchat running in the tray; Quit (tray or File menu) ends it.
             // Minimised, not hidden: a hidden window gets no repaints on Windows, so the tray's
             // Show could never bring it back.
