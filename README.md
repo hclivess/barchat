@@ -160,7 +160,7 @@ The demo above is recorded with
 | Protocol | SpringRTS lobby protocol, text lines over TCP | [teiserver `spring_in.ex`](https://github.com/beyond-all-reason/teiserver/blob/main/lib/teiserver/protocols/spring/spring_in.ex), [`spring_out.ex`](https://github.com/beyond-all-reason/teiserver/blob/main/lib/teiserver/protocols/spring/spring_out.ex), [protocol description](https://springrts.com/dl/LobbyProtocol/ProtocolDescription.html) |
 | TLS | Teiserver supports `STLS` on 8200 and direct TLS on 8201 **when configured** ([`config.exs`](https://github.com/beyond-all-reason/teiserver/blob/main/config/config.exs) listeners, `SpringTcpServer.can_use_tls?`). On server4 today it is not: a probe (greeting and `STLS` only, no login) got `s.system.disconnect Terminate` for `STLS`, and port 8201 refuses connections. The official client (Chobby) also connects in plain TCP ([`interface_shared.lua`](https://github.com/beyond-all-reason/BYAR-Chobby/blob/master/libs/liblobby/lobby/interface_shared.lua) `Connect`). | see left |
 | Tachyon | The new protocol, used only by the pre-release [bar-lobby](https://github.com/beyond-all-reason/bar-lobby) ("the production server (server4) isn't setup for the new client"). Not used here. | bar-lobby README |
-| Login | `LOGIN user base64(md5(password)) 0 * barchat 0.5.0\t<install id>`. Teiserver refuses a login whose second tab field is empty or `0 0` ("LobbyHash/UserID missing in login", [`login.ex`](https://github.com/beyond-all-reason/teiserver/blob/main/lib/teiserver/account/login.ex)). Chobby puts hashes of the MAC address and system info there ([`lobby.lua`](https://github.com/beyond-all-reason/BYAR-Chobby/blob/master/libs/liblobby/lobby/lobby.lua) `self.agent`); barchat puts a random per-install id (`barchat-<uuid>`), which says nothing about your hardware. | see left |
+| Login | `LOGIN user base64(md5(password)) 0 * barchat 0.5.1\t<install id>`. Teiserver refuses a login whose second tab field is empty or `0 0` ("LobbyHash/UserID missing in login", [`login.ex`](https://github.com/beyond-all-reason/teiserver/blob/main/lib/teiserver/account/login.ex)). Chobby puts hashes of the MAC address and system info there ([`lobby.lua`](https://github.com/beyond-all-reason/BYAR-Chobby/blob/master/libs/liblobby/lobby/lobby.lua) `self.agent`); barchat puts a random per-install id (`barchat-<uuid>`), which says nothing about your hardware. | see left |
 | Rate limit | 200 commands a minute per connection, else "Flood protection" disconnect (`teiserver_configs.ex`, `spring_tcp_server.ex flood_protect?`). barchat queues everything it sends and sends at most 120 a minute (burst 20), adjustable in Options > Flood protection, never up to the limit. Messages are cut to 256 characters (the server keeps 257). | see left |
 | Keepalive | the server drops a connection silent for 120 s (`config.exs heartbeat_timeout`); Chobby PINGs every 30 s. barchat PINGs after 30 s without sending, and treats 75 s without any reply as a drop. | see left |
 | Login attempts | 3 per refresh window (`system.Login limit count`). barchat reconnects after a drop with backoff 15 s doubling to 5 min, and never retries a refused login. | see left |
@@ -224,6 +224,11 @@ they have not been tried by hand.
 was, and runs with `python -m barchat`. It has no tray, notifications or sounds.
 
 ## Changes
+
+**0.5.1**
+
+- Doesn't log BAR out: while BAR is running barchat waits and logs in when BAR closes (Options > Wait while BAR is running, on; "Log in now" in the status bar). Logged out because the account logged in elsewhere, it no longer logs back in.
+- Double-clicking the tray icon brings the window back again (the window's work now runs while it is minimised, so messages and notifications are handled in the tray too).
 
 **0.5.0**
 
