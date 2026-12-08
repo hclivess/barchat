@@ -90,7 +90,7 @@ jobs:
         run: |
           VERSION=$(grep -m1 '^version' rust/Cargo.toml | cut -d'"' -f2)
           STEM="barchat-${VERSION}-${{ matrix.name }}-${{ matrix.arch }}"
-          mkdir -p "dist/$STEM/presets"
+          mkdir -p "dist/$STEM"
           cp "rust/target/${{ matrix.target }}/release/barchat${{ matrix.ext }}" "dist/$STEM/"
           cp README.md LICENSE icon.png "dist/$STEM/"
           if [ "$RUNNER_OS" = "Windows" ]; then cp icon.ico "dist/$STEM/"; fi
