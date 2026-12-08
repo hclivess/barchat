@@ -1,0 +1,54 @@
+[package]
+name = "barchat"
+version = "0.2.0"
+edition = "2021"
+description = "ICQ-style chat for the Beyond All Reason lobby: friends with presence, channels, private messages, tray and notifications"
+license = "MIT"
+repository = "https://github.com/hclivess/barchat"
+publish = false
+
+[lib]
+name = "barchat"
+path = "src/lib.rs"
+
+[[bin]]
+name = "barchat"
+path = "src/main.rs"
+
+[features]
+default = ["tls"]
+# STLS / direct TLS through rustls (ring provider, Mozilla roots + an optional extra CA file).
+# Off only for cross-OS type checks on a host without a C compiler for the target (ring builds C).
+tls = ["dep:rustls", "dep:webpki-roots"]
+
+[dependencies]
+md5 = "0.7"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
+serde_json = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
+webpki-roots = { version = "1", optional = true }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "clipboard", "x11", "wayland"] }
+png = "0.18"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Media_Audio", "Win32_UI_Shell"] }
+notify-rust = "4"
+tray-icon = { version = "0.28", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tray-icon = { version = "0.28", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+notify-rust = "4"
+ksni = { version = "0.3", features = ["blocking"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

@@ -1,0 +1,153 @@
+name: Build binaries
+
+on:
+  push:
+    tags: ["*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to attach the binaries to (leave empty to only keep artifacts)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    env:
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows, target: x86_64-pc-windows-msvc,   arch: x64,   ext: .exe }
+          - { os: ubuntu-22.04,   name: linux,   target: x86_64-unknown-linux-gnu, arch: x64,   ext: "" }
+          - { os: macos-latest,   name: macos,   target: aarch64-apple-darwin,     arch: arm64, ext: "" }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: System libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libgl1-mesa-dev libdbus-1-dev pkg-config
+
+      - name: Lint and test (the tests run against the local fake server, tests/fake_server.py)
+        working-directory: rust
+        env:
+          BARCHAT_PYTHON: python
+        run: |
+          cargo clippy --all-targets --target ${{ matrix.target }} -- -D warnings
+          cargo test --target ${{ matrix.target }}
+
+      - name: Python reference tests (the protocol and state, no window)
+        run: python -m unittest tests.test_barchat.ProtocolTests -v
+
+      - name: Build
+        working-directory: rust
+        env:
+          # Set these two repository secrets to ship a signed Windows build. Without them the build is
+          # unsigned and SmartScreen warns about an unknown publisher - see README, "Windows says the app
+          # is not safe".
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: |
+          cargo build --release --target ${{ matrix.target }}
+          EXE="target/${{ matrix.target }}/release/barchat${{ matrix.ext }}"
+          if [ "$RUNNER_OS" = "Windows" ] && [ -n "$WINDOWS_PFX_BASE64" ]; then
+            echo "$WINDOWS_PFX_BASE64" | base64 -d > "$RUNNER_TEMP/cert.pfx"
+            SIGNTOOL="$(ls -1 "/c/Program Files (x86)/Windows Kits/10/bin/"*/x64/signtool.exe | tail -1)"
+            "$SIGNTOOL" sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f "$(cygpath -w "$RUNNER_TEMP/cert.pfx")" /p "$WINDOWS_PFX_PASSWORD" "$(cygpath -w "$EXE")"
+            rm -f "$RUNNER_TEMP/cert.pfx"
+          fi
+
+      - name: Self-test the release build (logs in to the local fake server, joins, talks, logs out)
+        run: |
+          python -u tests/fake_server.py --port 18200 > fake_server.log 2>&1 &
+          for i in $(seq 1 50); do python -c "import socket; socket.create_connection(('127.0.0.1', 18200), 1)" 2>/dev/null && break; sleep 0.2; done
+          BARCHAT_HOME="$RUNNER_TEMP/barchat-home" BARCHAT_SELFTEST=127.0.0.1:18200 timeout 120 "rust/target/${{ matrix.target }}/release/barchat${{ matrix.ext }}"
+
+      - name: Package
+        run: |
+          VERSION=$(grep -m1 '^version' rust/Cargo.toml | cut -d'"' -f2)
+          STEM="barchat-${VERSION}-${{ matrix.name }}-${{ matrix.arch }}"
+          mkdir -p "dist/$STEM/presets"
+          cp "rust/target/${{ matrix.target }}/release/barchat${{ matrix.ext }}" "dist/$STEM/"
+          cp README.md LICENSE icon.png "dist/$STEM/"
+          if [ "$RUNNER_OS" = "Windows" ]; then cp icon.ico "dist/$STEM/"; fi
+          cd dist
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a -tzip "$STEM.zip" "$STEM" >/dev/null
+            ARCHIVE="$STEM.zip"
+          else
+            tar czf "$STEM.tar.gz" "$STEM"
+            ARCHIVE="$STEM.tar.gz"
+          fi
+          rm -rf "$STEM"
+          python -c "import hashlib,sys; p=sys.argv[1]; open(p+'.sha256','w').write(hashlib.sha256(open(p,'rb').read()).hexdigest()+'  '+p+'\n')" "$ARCHIVE"
+          ls -la
+
+      # Windows code signing through SignPath (free for open-source projects): skipped entirely until the
+      # SIGNPATH_API_TOKEN secret and the SIGNPATH_ORGANIZATION_ID variable are set.
+      - name: Upload the unsigned Windows archive for signing
+        id: unsigned
+        if: runner.os == 'Windows' && env.SIGNPATH_API_TOKEN != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: barchat-windows-unsigned
+          path: dist/*.zip
+          if-no-files-found: error
+
+      - name: Sign the Windows archive (SignPath)
+        if: runner.os == 'Windows' && env.SIGNPATH_API_TOKEN != ''
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: barchat
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: windows-zip
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist
+
+      - name: Refresh the checksum of the signed archive
+        if: runner.os == 'Windows' && env.SIGNPATH_API_TOKEN != ''
+        working-directory: dist
+        run: |
+          for p in *.zip; do python -c "import hashlib,sys; p=sys.argv[1]; open(p+'.sha256','w').write(hashlib.sha256(open(p,'rb').read()).hexdigest()+'  '+p+'\n')" "$p"; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: barchat-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then TAG="${GITHUB_REF#refs/tags/}"; fi
+          gh release create "$TAG" --title "$TAG" --notes "See README, Changes." --repo "$GITHUB_REPOSITORY" 2>/dev/null || true
+          gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"

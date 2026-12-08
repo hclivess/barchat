@@ -1,0 +1,32 @@
+// no console window behind the GUI on Windows
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+fn main() {
+    // BARCHAT_SELFTEST=<host:port of a local fake server>: log in, join, talk, drive the real
+    // interface without a window, exit 0 on success. Loopback only.
+    if let Ok(target) = std::env::var("BARCHAT_SELFTEST") {
+        std::process::exit(match barchat::selftest::run(&target) {
+            Ok(()) => 0,
+            Err(e) => {
+                barchat::selftest::report(&format!("self-test FAILED: {e}"));
+                1
+            }
+        });
+    }
+    #[cfg(windows)]
+    set_app_id();
+    if let Err(e) = barchat::gui::run() {
+        barchat::selftest::report(&format!("barchat could not start: {e}"));
+        std::process::exit(1);
+    }
+}
+
+/// Group our windows and notifications under our own name in the taskbar.
+#[cfg(windows)]
+fn set_app_id() {
+    let id: Vec<u16> = "hclivess.barchat\0".encode_utf16().collect();
+    // SAFETY: a NUL-terminated wide string that lives for the call.
+    unsafe {
+        windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(id.as_ptr());
+    }
+}
