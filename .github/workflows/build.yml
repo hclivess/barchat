@@ -84,7 +84,7 @@ jobs:
         run: |
           python -u tests/fake_server.py --port 18200 > fake_server.log 2>&1 &
           for i in $(seq 1 50); do python -c "import socket; socket.create_connection(('127.0.0.1', 18200), 1)" 2>/dev/null && break; sleep 0.2; done
-          BARCHAT_HOME="$RUNNER_TEMP/barchat-home" BARCHAT_SELFTEST=127.0.0.1:18200 timeout 120 "rust/target/${{ matrix.target }}/release/barchat${{ matrix.ext }}"
+          BARCHAT_HOME="$RUNNER_TEMP/barchat-home" BARCHAT_SELFTEST=127.0.0.1:18200 perl -e 'alarm 120; exec @ARGV' "rust/target/${{ matrix.target }}/release/barchat${{ matrix.ext }}"
 
       - name: Package
         run: |
