@@ -5,7 +5,7 @@
 //! `App::draw` holds the whole interface and takes a plain `egui::Ui`, so the self-test and the GUI
 //! tests drive the real interface with a bare `egui::Context`, with no window.
 
-use crate::client::{Session, Settings, TlsMode, CLIENT_NAME, DEFAULT_HOST, DEFAULT_PORT};
+use crate::client::{Session, Settings, TlsMode, CLIENT_NAME, DEFAULT_HOST, DEFAULT_PORT, STATUS_CLIENT_NAME};
 use crate::desktop::{self, Presence, Sound, Tray, TrayAction};
 use crate::protocol::{clean_text, password_hash};
 use crate::state::{Kind, Line};
@@ -26,7 +26,7 @@ pub fn presence_color(p: &str) -> Color32 {
     }
 }
 
-const PRESENCE_ORDER: [&str; 5] = ["playing", "in battle room", "online", "away", "offline"];
+const PRESENCE_ORDER: [&str; 6] = ["playing", "in battle room", "online", "away", "logged in", "offline"];
 const SERVER: &str = "server";
 /// The server's bot: it answers $commands in private messages (teiserver coordinator_server.ex).
 const COORDINATOR: &str = "Coordinator";
@@ -150,6 +150,11 @@ impl App {
     /// don't log in while BAR runs (its lobby is logged in to the same account)
     pub fn wait_for_bar(&self) -> bool {
         self.cfg.get("wait_for_bar").and_then(Value::as_bool).unwrap_or(true)
+    }
+
+    /// log in under a name teiserver sends every player's status to (see client::STATUS_CLIENT_NAME)
+    pub fn all_statuses(&self) -> bool {
+        self.cfg.get("all_statuses").and_then(Value::as_bool).unwrap_or(true)
     }
 
     pub fn auto_login(&self) -> bool {
@@ -276,7 +281,8 @@ impl App {
         let install_id = self.cfg.get("install_id").and_then(Value::as_str).unwrap_or_default().to_string();
         let c = ctx.clone();
         let waker = Arc::new(move || c.request_repaint());
-        let mut session = Session::with_client(settings, &user, &pw_hash, &install_id, CLIENT_NAME, Some(waker));
+        let name = if self.all_statuses() { STATUS_CLIENT_NAME } else { CLIENT_NAME };
+        let mut session = Session::with_client(settings, &user, &pw_hash, &install_id, name, Some(waker));
         let (per_min, burst) = self.send_rate();
         session.conn.set_rate(per_min, burst);
         session.start();
@@ -650,6 +656,16 @@ impl App {
                     .changed()
                 {
                     self.set_option("wait_for_bar", wb);
+                }
+                let mut st = self.all_statuses();
+                if ui
+                    .checkbox(&mut st, "Receive every player's status (log in as skylobby)")
+                    .on_hover_text(
+                        "The server sends who is playing or away only to the lobbies it knows by name (BAR's own, skylobby,                          modlobby). On, barchat logs in as \"skylobby-barchat\"; off, as \"barchat\", and players show as                          \"logged in\" because their status isn't sent (from the next login)",
+                    )
+                    .changed()
+                {
+                    self.set_option("all_statuses", st);
                 }
                 ui.separator();
                 let mut l = self.status_lines();

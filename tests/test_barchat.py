@@ -30,9 +30,10 @@ from fake_server import FakeServer  # noqa: E402
 FAST = dict(ping_every=0.5, dead_after=5.0, backoff_first=0.3, backoff_max=1.0, connect_timeout=3.0)
 
 
-def session(server, user, pw=None, **kw):
+def session(server, user, pw=None, client_name=None, **kw):
     s = Session(Settings(host="127.0.0.1", port=server.port, **{**FAST, **kw}), user,
-                password_hash(pw if pw is not None else user), "barchat-test-" + user)
+                password_hash(pw if pw is not None else user), "barchat-test-" + user,
+                **({"client_name": client_name} if client_name else {}))
     s.start()
     return s
 
@@ -150,7 +151,8 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(b.wait_for(lambda st: st.pms.get("alice") and st.pms["alice"][-1].text == "hi back"))
 
     def test_friends_presence_and_requests(self):
-        a = self.open("alice")
+        # teiserver tells only the lobbies it lists by name (skylobby...) other players' statuses
+        a = self.open("alice", client_name="skylobby-barchat 0.1")
         self.assertTrue(a.wait_for(lambda st: st.login_done and "bob" in st.friends))
         self.assertEqual(a.state.presence("bob"), "offline")
         b = self.open("bob")

@@ -57,6 +57,12 @@ mod rate_tests {
 
 /// Sent honestly as the lobby name in LOGIN.
 pub const CLIENT_NAME: &str = concat!("barchat ", env!("CARGO_PKG_VERSION"));
+/// The name barchat logs in with when it wants every player's status. Teiserver sends other
+/// players' CLIENTSTATUS (in game, away) and battle joins only to the lobbies it lists by name
+/// (spring_in.ex @optimisation_level: "LuaLobby Chobby", "skylobby", "modlobby"), read as the
+/// name's leading letters and spaces (login.ex), so "skylobby-barchat 0.5.3" counts as skylobby
+/// and still says what it is. Any other name gets only bots', moderators' and its own battle's.
+pub const STATUS_CLIENT_NAME: &str = concat!("skylobby-barchat ", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TlsMode {

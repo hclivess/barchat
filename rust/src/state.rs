@@ -17,6 +17,9 @@ pub struct User {
     pub status: Status,
     /// battle room id the user sits in, if any
     pub battle: Option<String>,
+    /// the server has sent this user's status (it sends it only to the lobbies it lists, see
+    /// client::STATUS_CLIENT_NAME); until then online/away/playing is not known
+    pub status_known: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,7 +115,7 @@ pub struct ChatState {
 pub fn presence_change(before: &str, after: &str) -> String {
     match (before, after) {
         (_, "offline") => "went offline".into(),
-        ("offline", "online") => "logged in".into(),
+        ("offline", "online" | "logged in") => "logged in".into(),
         ("offline", a) => format!("logged in ({a})"),
         (_, "playing") => "started playing".into(),
         ("playing", "in battle room") => "finished playing (back in the battle room)".into(),
@@ -180,12 +183,13 @@ impl ChatState {
         }
     }
 
-    /// offline | online | away | in battle room | playing (in a running game).
+    /// offline | logged in (status not sent) | online | away | in battle room | playing (in a running game).
     pub fn presence(&self, name: &str) -> &'static str {
         match self.users.get(name) {
             None => "offline",
             Some(u) if u.status.in_game => "playing",
             Some(u) if u.battle.is_some() => "in battle room",
+            Some(u) if !u.status_known => "logged in",
             Some(u) if u.status.away => "away",
             Some(_) => "online",
         }
@@ -277,7 +281,8 @@ impl ChatState {
         let changed = self.apply_inner(m);
         if let (Some(n), Some(b)) = (who, before) {
             let after = self.presence(&n);
-            if after != b {
+            // a status arriving after the login line ("logged in" -> online) is no news
+            if after != b && !(b == "logged in" && after == "online") {
                 let what = presence_change(b, after);
                 if self.status_lines {
                     self.sys(&format!("{n} {what}"));
@@ -370,6 +375,7 @@ impl ChatState {
                 let Some(status) = Status::parse(&p[1]) else { return Changed::new() };
                 let u = self.users.entry(p[0].clone()).or_insert_with(|| User { name: p[0].clone(), ..User::default() });
                 u.status = status;
+                u.status_known = true;
                 ch(&["users"])
             }
             "JOINEDBATTLE" => {

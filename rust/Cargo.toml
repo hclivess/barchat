@@ -1,6 +1,6 @@
 [package]
 name = "barchat"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2021"
 description = "ICQ-style chat for the Beyond All Reason lobby: friends with presence, channels, private messages, tray and notifications"
 license = "MIT"

@@ -100,6 +100,20 @@ class FakeServer:
         if c:
             c.close()
 
+    # teiserver sends other players' statuses only to the lobbies it lists by name, read as the
+    # name's leading letters and spaces (spring_in.ex @optimisation_level, login.ex)
+    STATUS_LOBBIES = ("LuaLobby Chobby", "skylobby", "modlobby")
+
+    @classmethod
+    def gets_statuses(cls, c: Conn) -> bool:
+        m = re.match(r"[a-zA-Z ]+", c.lobby)
+        return bool(m) and m.group(0) in cls.STATUS_LOBBIES
+
+    def send_status(self, who: Conn):
+        for c in list(self.online.values()):
+            if c is who or self.gets_statuses(c):
+                c.send(f"CLIENTSTATUS {who.name} {who.status}")
+
     def broadcast(self, text: str, exclude: Conn | None = None):
         for c in list(self.online.values()):
             if c is not exclude:
@@ -205,14 +219,17 @@ class FakeServer:
             c.send("MOTD Welcome to the fake Teiserver")
             for o in self.online.values():
                 c.send(f"ADDUSER {o.name} XX {self.ids[o.name]} {o.lobby}")
-                c.send(f"CLIENTSTATUS {o.name} {o.status}")
+                if o is c or self.gets_statuses(c):
+                    c.send(f"CLIENTSTATUS {o.name} {o.status}")
             c.send("LOGININFOEND")
             self.broadcast(f"ADDUSER {user} XX {self.ids[user]} {lobby}", exclude=c)
-            self.broadcast(f"CLIENTSTATUS {user} {c.status}", exclude=c)
+            for o in list(self.online.values()):
+                if o is not c and self.gets_statuses(o):
+                    o.send(f"CLIENTSTATUS {user} {c.status}")
 
     def do_MYSTATUS(self, c, args, mid):
         c.status = int(args.strip())
-        self.broadcast(f"CLIENTSTATUS {c.name} {c.status}")
+        self.send_status(c)
 
     def do_CHANNELS(self, c, args, mid):
         out = ["CHANNELS"] + [f"CHANNEL {n} {len(m)}" for n, m in self.channels.items()] + ["ENDOFCHANNELS"]

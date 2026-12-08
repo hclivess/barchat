@@ -3,7 +3,7 @@
 //! reconnect, a refused login never retried, the send rate cap, STLS, and the interface itself.
 //! Everything is local: 127.0.0.1 only, demo users alice/alice, bob/bob, carol/carol.
 
-use barchat::client::{Session, Settings, TlsMode, CLIENT_NAME};
+use barchat::client::{Session, Settings, TlsMode, CLIENT_NAME, STATUS_CLIENT_NAME};
 use barchat::protocol::password_hash;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
@@ -188,7 +188,10 @@ fn private_messages_both_ways_with_the_echo() {
 #[test]
 fn friends_presence_requests_accept_unfriend_and_away() {
     let fake = Fake::start();
-    let mut a = logged_in("alice", &fake, "alice");
+    // statuses reach only a lobby the server lists by name (only_a_lobby_the_server_lists_hears_players_statuses)
+    let mut a = Session::with_client(fake.settings(), "alice", &password_hash("alice"), "barchat-test-alice", STATUS_CLIENT_NAME, None);
+    a.start();
+    assert!(a.wait_for(T, |st| st.login_done), "alice: {}", a.status);
     assert!(a.wait_for(T, |st| st.friends.contains("bob")));
     assert_eq!(a.state.presence("bob"), "offline");
     let mut b = logged_in("bob", &fake, "bob");
@@ -387,4 +390,21 @@ fn waits_while_bar_runs_unless_told_to_log_in() {
     s.conn.connect_now();
     assert!(s.wait_for(T, |st| st.login_done), "logged in when told: {}", s.status);
     assert!(!s.conn.holding());
+}
+
+#[test]
+fn only_a_lobby_the_server_lists_hears_players_statuses() {
+    // teiserver sends others' statuses only to the lobbies it lists by name (fake_server.py does the same)
+    let fake = Fake::start();
+    let mut alice = Session::with_client(fake.settings(), "alice", &password_hash("alice"), "barchat-test-alice", STATUS_CLIENT_NAME, None);
+    alice.start();
+    assert!(alice.wait_for(T, |st| st.login_done), "alice: {}", alice.status);
+    let mut bob = logged_in("bob", &fake, "bob");
+    assert!(alice.wait_for(T, |st| st.presence("bob") == "online"), "alice sees bob as {}", alice.state.presence("bob"));
+    assert!(bob.wait_for(T, |st| st.users.contains_key("alice")));
+    assert_eq!(bob.state.presence("alice"), "logged in", "a plain barchat login is told no status");
+    bob.set_away(true);
+    assert!(alice.wait_for(T, |st| st.presence("bob") == "away"), "alice sees bob as {}", alice.state.presence("bob"));
+    alice.set_away(true);
+    assert!(!bob.wait_for(Duration::from_millis(500), |st| st.presence("alice") == "away"));
 }
