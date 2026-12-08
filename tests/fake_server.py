@@ -195,6 +195,7 @@ class FakeServer:
                 return
             old = self.online.get(user)
             if old:
+                old.send("s.system.disconnect Logged out")  # what teiserver tells the session it drops
                 old.close()
                 self._gone(old)
             c.name, c.lobby, c.lobby_hash = user, lobby, lobby_hash

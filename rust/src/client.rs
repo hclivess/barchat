@@ -35,6 +35,8 @@ pub const SERVER_PER_MIN: f64 = 200.0;
 /// our default, well below the server's limit
 pub const SEND_PER_MIN: f64 = 120.0;
 pub const SEND_BURST: f64 = 20.0;
+/// How often a held login asks again whether BAR is still running (one process list each time).
+pub const HOLD_EVERY: Duration = Duration::from_secs(5);
 
 /// A send rate the server accepts: 1 a minute up to one below its limit; a burst of 1 up to a
 /// minute's worth.
@@ -97,6 +99,10 @@ pub struct Settings {
     pub backoff_first: Duration,
     pub backoff_max: Duration,
     pub connect_timeout: Duration,
+    /// Asked before every connect: while it says yes (BAR is running, logged in to this account),
+    /// barchat waits, because logging in would log BAR out (the server allows one login per
+    /// account). `Connection::connect_now` skips it once.
+    pub hold: Option<fn() -> bool>,
 }
 
 impl Default for Settings {
@@ -111,6 +117,7 @@ impl Default for Settings {
             backoff_first: Duration::from_secs(15),
             backoff_max: Duration::from_secs(300),
             connect_timeout: Duration::from_secs(15),
+            hold: None,
         }
     }
 }
@@ -283,6 +290,12 @@ struct Shared {
     pings_sent: AtomicUsize,
     /// (commands a minute, burst), read by the sending loop every turn
     rate: Mutex<(f64, f64)>,
+    /// the server logged us out because this account logged in somewhere else
+    replaced: AtomicBool,
+    /// waiting for BAR to close before logging in
+    holding: AtomicBool,
+    /// "Log in now": connect without waiting, once
+    force: AtomicBool,
 }
 
 impl Shared {
@@ -297,7 +310,7 @@ impl Shared {
     /// Wait up to `d`; true if halted meanwhile.
     fn wait_halt(&self, d: Duration) -> bool {
         let g = self.halt.lock().unwrap();
-        let (g, _) = self.halt_cv.wait_timeout_while(g, d, |h| !*h).unwrap();
+        let (g, _) = self.halt_cv.wait_timeout_while(g, d, |h| !*h && !self.force.load(Ordering::SeqCst)).unwrap();
         *g
     }
 }
@@ -356,6 +369,23 @@ impl Connection {
         *self.shared.rate.lock().unwrap() = clamp_rate(per_min, burst);
     }
 
+    /// The server logged us out because this account logged in somewhere else.
+    pub fn replaced(&self) -> bool {
+        self.shared.replaced.load(Ordering::SeqCst)
+    }
+
+    /// Waiting for BAR to close before logging in.
+    pub fn holding(&self) -> bool {
+        self.shared.holding.load(Ordering::SeqCst)
+    }
+
+    /// Log in now, without waiting for BAR to close (or for the reconnect delay).
+    pub fn connect_now(&self) {
+        let _g = self.shared.halt.lock().unwrap();
+        self.shared.force.store(true, Ordering::SeqCst);
+        self.shared.halt_cv.notify_all();
+    }
+
     pub fn pings_sent(&self) -> usize {
         self.shared.pings_sent.load(Ordering::SeqCst)
     }
@@ -372,6 +402,9 @@ impl Worker {
     fn run(self) {
         let mut backoff = self.s.backoff_first;
         while !self.shared.halted() {
+            if self.wait_for_bar() {
+                break;
+            }
             let ok_login = match self.session() {
                 Ok(ok) => {
                     self.emit(Event::Dropped("connection closed".into()));
@@ -386,6 +419,16 @@ impl Worker {
             if self.shared.halted() || self.shared.denied.load(Ordering::SeqCst) {
                 break;
             }
+            if self.shared.replaced.load(Ordering::SeqCst) {
+                // Logging back in would log the other one out, which would log back in in turn.
+                // BAR: wait for it to close, then log in. Anything else (another computer, a
+                // second barchat): stay out.
+                if self.s.hold.is_some_and(|h| h()) {
+                    self.shared.replaced.store(false, Ordering::SeqCst);
+                    continue;
+                }
+                break;
+            }
             if ok_login {
                 backoff = self.s.backoff_first;
             }
@@ -396,6 +439,30 @@ impl Worker {
             backoff = (backoff * 2).min(self.s.backoff_max);
         }
         self.emit(Event::Stopped);
+    }
+
+    /// While `hold` says BAR is running, wait, asking again every `HOLD_EVERY`. True if halted.
+    fn wait_for_bar(&self) -> bool {
+        let force = self.shared.force.swap(false, Ordering::SeqCst);
+        let Some(hold) = self.s.hold else { return false };
+        if force {
+            return false;
+        }
+        let mut said = false;
+        while hold() {
+            if !said {
+                self.shared.holding.store(true, Ordering::SeqCst);
+                self.emit(Event::Status("waiting for BAR to close (logging in now would log BAR out)".into()));
+                said = true;
+            }
+            let halted = self.shared.wait_halt(HOLD_EVERY);
+            if halted || self.shared.force.swap(false, Ordering::SeqCst) {
+                self.shared.holding.store(false, Ordering::SeqCst);
+                return halted;
+            }
+        }
+        self.shared.holding.store(false, Ordering::SeqCst);
+        false
     }
 
     /// One connection from connect to drop. Ok(accepted) or Err((accepted, why)).
@@ -467,6 +534,8 @@ impl Worker {
                     match m.cmd.as_str() {
                         "ACCEPTED" => *accepted = true,
                         "DENIED" | "AGREEMENTEND" => self.shared.denied.store(true, Ordering::SeqCst),
+                        // teiserver's word to the session it drops when the account logs in elsewhere
+                        "s.system.disconnect" if m.args.trim() == "Logged out" => self.shared.replaced.store(true, Ordering::SeqCst),
                         _ => {}
                     }
                     let _ = self.events.send(Event::Line(m));
@@ -540,6 +609,9 @@ impl Session {
             halt_cv: Condvar::new(),
             sock: Mutex::new(None),
             denied: AtomicBool::new(false),
+            replaced: AtomicBool::new(false),
+            holding: AtomicBool::new(false),
+            force: AtomicBool::new(false),
             pings_sent: AtomicUsize::new(0),
             rate: Mutex::new((SEND_PER_MIN, SEND_BURST)),
         });
@@ -659,7 +731,13 @@ impl Session {
                     }
                 }
                 Event::Stopped => {
-                    self.status = if self.state.denied.is_some() { "login denied".into() } else { "offline".into() };
+                    self.status = if self.state.denied.is_some() {
+                        "login denied".into()
+                    } else if self.conn.replaced() {
+                        "logged in elsewhere".into()
+                    } else {
+                        "offline".into()
+                    };
                     changed.insert("status".into());
                 }
             }

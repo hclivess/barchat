@@ -147,6 +147,12 @@ pub fn urls(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn only_bars_own_engine_counts() {
+        assert!(super::is_bar("spring.exe") && super::is_bar("SPRING.EXE") && super::is_bar("spring"));
+        assert!(!super::is_bar("spring-headless.exe") && !super::is_bar("spring-dedicated") && !super::is_bar("springfield.exe"));
+    }
+
+    #[test]
     fn urls_found_in_text() {
         assert_eq!(super::urls("see https://x.y/z. and (http://a.b) and https://x.y/z"), ["https://x.y/z", "http://a.b"]);
         assert!(super::urls("no links, https:// alone").is_empty());
@@ -173,6 +179,64 @@ pub fn open_url(url: &str) {
     let _ = std::process::Command::new("open").arg(url).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+}
+
+/// BAR's engine (the lobby and the game both run in it). A headless or dedicated engine never
+/// logs in to the lobby server, so only this name counts.
+pub fn is_bar(process: &str) -> bool {
+    process.eq_ignore_ascii_case("spring.exe") || process == "spring"
+}
+
+/// Is BAR running on this computer? Its lobby logs in to the same account, and the server allows
+/// one login per account, so barchat waits while it runs (one process list per call).
+#[cfg(windows)]
+pub fn bar_running() -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    // SAFETY: a snapshot handle checked before use and closed once; the entry is plain data whose
+    // size field is set as the API asks.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        let mut e: PROCESSENTRY32W = std::mem::zeroed();
+        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut found = false;
+        let mut more = Process32FirstW(snap, &mut e) != 0;
+        while more {
+            let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+            if is_bar(&String::from_utf16_lossy(&e.szExeFile[..n])) {
+                found = true;
+                break;
+            }
+            more = Process32NextW(snap, &mut e) != 0;
+        }
+        CloseHandle(snap);
+        found
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn bar_running() -> bool {
+    let Ok(dir) = std::fs::read_dir("/proc") else { return false };
+    dir.flatten().any(|d| std::fs::read_to_string(d.path().join("comm")).is_ok_and(|c| is_bar(c.trim())))
+}
+
+#[cfg(target_os = "macos")]
+pub fn bar_running() -> bool {
+    std::process::Command::new("pgrep")
+        .args(["-x", "spring"])
+        .stdout(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub fn bar_running() -> bool {
+    false
 }
 
 /// Show a desktop notification. Never blocks the caller.

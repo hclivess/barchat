@@ -30,7 +30,11 @@ fn loopback(target: &str) -> Result<(String, u16), String> {
 }
 
 fn frame(ctx: &egui::Context, app: &mut App) {
-    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| app.draw(ui));
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let c = ui.ctx().clone();
+        app.tick(&c);
+        app.draw(ui);
+    });
     // nothing renders here: drop the texture uploads on purpose
     out.textures_delta.clear();
 }

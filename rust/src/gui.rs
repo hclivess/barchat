@@ -141,6 +141,11 @@ impl App {
         crate::client::clamp_rate(f("send_per_min", crate::client::SEND_PER_MIN), f("send_burst", crate::client::SEND_BURST))
     }
 
+    /// don't log in while BAR runs (its lobby is logged in to the same account)
+    pub fn wait_for_bar(&self) -> bool {
+        self.cfg.get("wait_for_bar").and_then(Value::as_bool).unwrap_or(true)
+    }
+
     pub fn auto_login(&self) -> bool {
         self.cfg.get("auto_login").and_then(Value::as_bool).unwrap_or(true)
     }
@@ -225,6 +230,8 @@ impl App {
 
     /// "Log in": hash the password at once, wipe the typed text, start the session.
     pub fn submit_login(&mut self, ctx: &egui::Context) {
+        // the tests and the self-test (no desktop) never wait for a BAR on the machine running them
+        let hold = (self.hooks.desktop && self.wait_for_bar()).then_some(desktop::bar_running as fn() -> bool);
         let Screen::Login(l) = &mut self.screen else { return };
         let user = l.user.trim().to_string();
         if user.is_empty() || user.contains(' ') {
@@ -259,7 +266,7 @@ impl App {
         } else {
             self.store.forget();
         }
-        let settings = Settings { host, port, tls: l.tls, ..Settings::default() };
+        let settings = Settings { host, port, tls: l.tls, hold, ..Settings::default() };
         let install_id = self.cfg.get("install_id").and_then(Value::as_str).unwrap_or_default().to_string();
         let c = ctx.clone();
         let waker = Arc::new(move || c.request_repaint());
@@ -424,6 +431,8 @@ impl App {
                 if !st.logged_in && !c.session.conn.is_alive() {
                     back_to_login = Some(format!("Login failed: {why}"));
                 }
+            } else if c.session.conn.replaced() && !c.session.conn.is_alive() {
+                back_to_login = Some("This account logged in somewhere else, so the server logged barchat out (one login per account).".into());
             }
         }
         if let Some(m) = back_to_login {
@@ -464,7 +473,6 @@ impl App {
 
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        self.tick(&ctx);
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -479,6 +487,15 @@ impl App {
                 let queued = self.session().map_or(0, |s| s.conn.queued());
                 if queued > 0 {
                     ui.weak(format!("({queued} waiting to send, flood protection)"));
+                }
+                if let Some(s) = self.session().filter(|s| s.conn.holding()) {
+                    if ui
+                        .button("Log in now")
+                        .on_hover_text("BAR's lobby is logged in to this account: the server allows one login per account, so this logs BAR out")
+                        .clicked()
+                    {
+                        s.conn.connect_now();
+                    }
                 }
                 if self.muted() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.weak("sounds muted"));
@@ -617,6 +634,16 @@ impl App {
                     .changed()
                 {
                     self.set_option("auto_login", al);
+                }
+                let mut wb = self.wait_for_bar();
+                if ui
+                    .checkbox(&mut wb, "Wait while BAR is running")
+                    .on_hover_text(
+                        "BAR's lobby logs in to the same account and the server allows one login per account:                          barchat logs in when BAR closes instead of logging BAR out (from the next login)",
+                    )
+                    .changed()
+                {
+                    self.set_option("wait_for_bar", wb);
                 }
                 ui.separator();
                 let mut l = self.status_lines();
@@ -1147,6 +1174,13 @@ struct Shell {
 }
 
 impl eframe::App for Shell {
+    /// The session's news, alerts and the tray's actions. eframe calls this even while the window
+    /// is minimised or hidden (`ui` it does not), so the tray's Show, a second start's "show" and
+    /// the connection's messages are handled there too.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.app.tick(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.app.draw(ui);
         let ctx = ui.ctx().clone();

@@ -338,3 +338,53 @@ fn self_test_refuses_anything_but_this_machine() {
     let e = barchat::selftest::run("server4.beyondallreason.info:8200").unwrap_err();
     assert!(e.contains("refusing"), "{e}");
 }
+
+/// Pump until `ok(session)` holds (the connection's own state, not only the chat's).
+fn until(s: &mut Session, d: Duration, mut ok: impl FnMut(&Session) -> bool) -> bool {
+    let deadline = Instant::now() + d;
+    while Instant::now() < deadline {
+        s.pump();
+        if ok(s) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    s.pump();
+    ok(s)
+}
+
+#[test]
+fn a_login_elsewhere_keeps_us_out() {
+    // two copies (or BAR's lobby and barchat) on one account: each login logs the other out, so the
+    // one logged out must not log back in, or the two take turns for ever
+    let mut fake = Fake::start();
+    let mut first = logged_in("alice", &fake, "alice");
+    let mut second = logged_in("alice", &fake, "alice");
+    assert!(until(&mut first, T, |s| !s.conn.is_alive()), "the first copy stopped: {}", first.status);
+    assert!(first.conn.replaced());
+    assert_eq!(first.status, "logged in elsewhere");
+    // longer than the test's whole reconnect delay: nobody logs back in
+    until(&mut second, Duration::from_millis(1500), |_| false);
+    assert!(second.state.logged_in, "the second stays in");
+    assert_eq!(fake.ask("logins").as_array().unwrap().len(), 2, "nobody logged back in");
+}
+
+static BAR_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+fn bar_up() -> bool {
+    BAR_UP.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[test]
+fn waits_while_bar_runs_unless_told_to_log_in() {
+    let mut fake = Fake::start();
+    let settings = Settings { hold: Some(bar_up), ..fake.settings() };
+    let mut s = Session::new(settings, "bob", &password_hash("bob"), "barchat-test-bob");
+    s.start();
+    assert!(until(&mut s, T, |s| s.conn.holding()), "holding: {}", s.status);
+    assert!(s.status.starts_with("waiting for BAR"), "{}", s.status);
+    assert_eq!(fake.ask("logins").as_array().unwrap().len(), 0, "BAR keeps its login");
+    s.conn.connect_now();
+    assert!(s.wait_for(T, |st| st.login_done), "logged in when told: {}", s.status);
+    assert!(!s.conn.holding());
+}

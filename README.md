@@ -68,6 +68,7 @@ Type your own BAR username and password. The defaults are `server4.beyondallreas
 | Server, port, encryption (`none`, `stls`, `tls`) | login screen | `server4.beyondallreason.info`, `8200`, `none` |
 | Remember me | login screen | off |
 | Log in automatically at startup (with a remembered login) | Options | on |
+| Wait while BAR is running (log in when it closes, instead of logging BAR's lobby out) | Options | on |
 | Flood protection: commands a minute, burst | Options > Flood protection... | 120, 20 (the server allows 200 a minute) |
 | Notifications | Options | on |
 | Mute sounds | Options, or the tray menu | off |
@@ -185,6 +186,7 @@ Used commands: `LOGIN`, `PING`, `EXIT`, `STLS`, `CHANNELS`, `JOIN`, `LEAVE`, `SA
 - On Windows, "Remember me" keeps the username and the protocol hash (what LOGIN needs) in
   `remember.bin`, encrypted with DPAPI for your Windows account. On macOS and Linux it keeps only
   the username. "Forget saved login" deletes it.
+- barchat and BAR's lobby log in to the same account, and the server allows one login per account: each login logs the other one out. So barchat doesn't log in while BAR runs (it looks for BAR's engine, `spring.exe` / `spring`, in the process list every 5 s while it waits) and logs in when BAR closes; the status bar's "Log in now" logs in anyway. If the account logs in somewhere else while barchat is on (the server says `s.system.disconnect Logged out`), barchat doesn't log back in: with BAR running it waits for BAR to close, otherwise it goes back to the login form.
 - Only one barchat runs at a time: the first listens on `127.0.0.1:47813` (this computer only), and a second start asks it to show its window and ends. Two copies would log the same account in twice, and the server drops each login in turn.
 - Chat history stays in your settings folder (see *Settings*); nothing else is written to log files. Notifications show the sender and the line, and nothing leaves
   your machine except the lobby connection.

@@ -324,6 +324,11 @@ impl ChatState {
             }
             "s.system.disconnect" => {
                 self.sys(&format!("server disconnected us: {a}"));
+                if a.trim() == "Logged out" {
+                    self.sys(
+                        "this account logged in somewhere else (the BAR lobby, or another barchat): the server                          allows one login per account, so barchat stays out (if BAR is running it logs in again                          once BAR closes)",
+                    );
+                }
                 self.flood_note(a);
                 ch(&["server"])
             }

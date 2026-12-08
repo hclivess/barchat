@@ -33,7 +33,7 @@ png = "0.18"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Media_Audio", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Media_Audio", "Win32_UI_Shell", "Win32_System_Diagnostics_ToolHelp"] }
 notify-rust = "4"
 tray-icon = { version = "0.28", default-features = false }
 
