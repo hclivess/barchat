@@ -4,7 +4,7 @@
 //!
 //!     python tests/fake_server.py --port 18320
 //!     cargo run --release --example record_demo -- 18320 <frames dir>
-//!     python tools/make_gif.py <frames dir>
+//!     python tools/make_gif.py <frames dir> 120
 //!
 //! Each frame is the window's own framebuffer (ViewportCommand::Screenshot), so nothing else on
 //! the desktop can end up in the picture.
@@ -94,7 +94,6 @@ fn script() -> Vec<(f64, Step)> {
         d.app.set_input("server", "");
         d.app.send_to("server", "JOIN main");
     })));
-    st.push((t + 0.9, Box::new(|d, _| d.app.open_tab("#main"))));
     let t = t + 1.4;
     st.push((t, Box::new(|d, _| {
         let _ = d.other("bob").say("main", "anyone up for a 1v1 on Supreme Isthmus?");

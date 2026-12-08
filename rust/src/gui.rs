@@ -59,6 +59,9 @@ struct Chat {
     friend_open: bool,
     friend_text: String,
     error: Option<String>,
+    /// channels the user just asked to join: their tab comes to the front when the server says yes
+    /// (a rejoin after a reconnect leaves the open tab alone)
+    joining: Vec<String>,
 }
 
 enum Screen {
@@ -240,6 +243,7 @@ impl App {
             friend_open: false,
             friend_text: String::new(),
             error: None,
+            joining: Vec::new(),
         }));
     }
 
@@ -317,7 +321,9 @@ impl App {
             for k in &changed {
                 if let Some(name) = k.strip_prefix("chan:") {
                     if c.session.state.channels.contains_key(name) {
-                        c.open(&format!("#{name}"), false);
+                        let asked = c.joining.iter().any(|j| j == name);
+                        c.joining.retain(|j| j != name);
+                        c.open(&format!("#{name}"), asked);
                     }
                 } else if let Some(name) = k.strip_prefix("pm:") {
                     c.open(&format!("@{name}"), false);
@@ -615,6 +621,7 @@ impl Chat {
         }
         let r = if let Some(c) = key.strip_prefix('#') {
             if let Some(rest) = text.strip_prefix("/join ") {
+                self.joining.push(rest.trim().trim_start_matches('#').to_string());
                 self.session.join(rest.trim())
             } else if text == "/leave" || text == "/part" {
                 self.close(key);
@@ -626,7 +633,11 @@ impl Chat {
             self.session.pm(u, text)
         } else {
             // the server tab sends raw protocol commands
-            self.session.send(clean_text(text));
+            let line = clean_text(text);
+            if let Some(ch) = line.strip_prefix("JOIN ").and_then(|r| r.split_whitespace().next()) {
+                self.joining.push(ch.trim_start_matches('#').to_string());
+            }
+            self.session.send(line);
             Ok(())
         };
         self.error = r.err();
@@ -816,8 +827,9 @@ impl Chat {
         let input_h = ui.spacing().interact_size.y + 8.0;
         let lines_h = (ui.available_height() - input_h).max(40.0);
         egui::ScrollArea::vertical().id_salt(("lines", &key)).max_height(lines_h).min_scrolled_height(lines_h).stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
+            let me = self.session.state.me.clone().unwrap_or_default();
             for line in self.lines(&key) {
-                draw_line(ui, line);
+                draw_line(ui, line, &me);
             }
         });
         let mut text = self.inputs.remove(&key).unwrap_or_default();
@@ -920,17 +932,23 @@ fn hhmm(ts: u64) -> String {
     }
 }
 
-fn draw_line(ui: &mut egui::Ui, line: &Line) {
+/// One line of a conversation; a line from someone else that names us stands out.
+fn draw_line(ui: &mut egui::Ui, line: &Line, me: &str) {
     let t = hhmm(line.ts);
     let job = match line.kind {
         Kind::Say => format!("[{t}] <{}> {}", line.who, line.text),
-        Kind::Ex => format!("[{t}] * {} {}", line.who, line.text),
+        Kind::Ex => format!("[{t}]  * {} {}", line.who, line.text),
         Kind::Sys => format!("[{t}] -- {}", line.text),
     };
     let rt = match line.kind {
         Kind::Sys => RichText::new(job).color(Color32::from_rgb(0x88, 0x88, 0x88)),
         Kind::Ex => RichText::new(job).italics(),
         Kind::Say => RichText::new(job),
+    };
+    let rt = if line.kind != Kind::Sys && !me.is_empty() && line.who != me && crate::state::mentions(&line.text, me) {
+        rt.strong().color(Color32::from_rgb(0x1f, 0x5f, 0xa8))
+    } else {
+        rt
     };
     ui.add(egui::Label::new(rt).wrap());
 }
