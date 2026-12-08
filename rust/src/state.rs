@@ -132,7 +132,7 @@ pub fn presence_change(before: &str, after: &str) -> String {
 /// Something worth a notification: a private message, or our name said in a channel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Alert {
-    /// the conversation: "@user" or "#channel"
+    /// the conversation: "@user", "#channel", or "server" (a friend request)
     pub key: String,
     pub title: String,
     pub body: String,
@@ -533,6 +533,10 @@ impl ChatState {
                     self.requests = new;
                     for n in fresh {
                         self.sys(&format!("friend request from {n}"));
+                        if self.login_done {
+                            // the login's own list is not news
+                            self.alerts.push(Alert { key: "server".into(), title: "Friend request".into(), body: format!("{n} wants to be your friend") });
+                        }
                     }
                 }
                 ch(&["users", "requests", "server"])
@@ -581,6 +585,16 @@ mod tests {
             "left the battle room", "went offline", "logged in"]);
         // carol is not a friend: nothing
         assert!(st.status_events.iter().all(|e| e.0 == "bob"));
+    }
+
+    #[test]
+    fn a_new_friend_request_alerts_but_the_login_list_does_not() {
+        let mut st = ChatState::new();
+        feed(&mut st, &["ACCEPTED alice", "FRIENDREQUESTLISTBEGIN", "FRIENDREQUESTLIST userName=bob", "FRIENDREQUESTLISTEND", "LOGININFOEND"]);
+        assert!(st.alerts.is_empty());
+        feed(&mut st, &["FRIENDREQUESTLISTBEGIN", "FRIENDREQUESTLIST userName=bob", "FRIENDREQUESTLIST userName=carol", "FRIENDREQUESTLISTEND"]);
+        assert_eq!(st.alerts.len(), 1);
+        assert_eq!((st.alerts[0].key.as_str(), st.alerts[0].body.as_str()), ("server", "carol wants to be your friend"));
     }
 
     #[test]

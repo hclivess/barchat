@@ -31,10 +31,75 @@ pub enum TrayAction {
     Quit,
 }
 
+/// One sound per kind of notification (tools/make_sounds.py makes them).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sound {
+    /// a private message
     Pm,
+    /// your name said in a channel
     Mention,
+    /// someone asked to be your friend
+    FriendRequest,
+    /// a friend logged in
+    FriendOnline,
+    /// a friend went offline
+    FriendOffline,
+    /// a friend started playing
+    FriendPlaying,
+    /// any other change of a friend's status (battle room, away, back, finished playing)
+    FriendStatus,
+}
+
+impl Sound {
+    pub const ALL: [Sound; 7] = [
+        Sound::Pm,
+        Sound::Mention,
+        Sound::FriendRequest,
+        Sound::FriendOnline,
+        Sound::FriendOffline,
+        Sound::FriendPlaying,
+        Sound::FriendStatus,
+    ];
+
+    /// The sound of a friend's status change, from its line (state::presence_change).
+    pub fn for_status(what: &str) -> Sound {
+        match what {
+            "logged in" => Sound::FriendOnline,
+            "went offline" => Sound::FriendOffline,
+            "started playing" => Sound::FriendPlaying,
+            _ => Sound::FriendStatus,
+        }
+    }
+
+    #[cfg_attr(windows, allow(dead_code))] // Windows plays from memory
+    fn file(self) -> &'static str {
+        match self {
+            Sound::Pm => "pm.wav",
+            Sound::Mention => "mention.wav",
+            Sound::FriendRequest => "friend_request.wav",
+            Sound::FriendOnline => "friend_online.wav",
+            Sound::FriendOffline => "friend_offline.wav",
+            Sound::FriendPlaying => "friend_playing.wav",
+            Sound::FriendStatus => "friend_status.wav",
+        }
+    }
+
+    /// how long it plays, from its WAV header (16-bit mono)
+    pub fn length(self) -> std::time::Duration {
+        let d = wav(self);
+        let rate = u32::from_le_bytes([d[24], d[25], d[26], d[27]]).max(1);
+        std::time::Duration::from_secs_f64(d.len().saturating_sub(44) as f64 / 2.0 / rate as f64)
+    }
+}
+
+/// Every sound once, one after the other (Options > Play the sounds).
+pub fn play_all() {
+    std::thread::spawn(|| {
+        for s in Sound::ALL {
+            play(s);
+            std::thread::sleep(s.length() + std::time::Duration::from_millis(250));
+        }
+    });
 }
 
 // ------------------------------------------------------------------ the icon
@@ -146,6 +211,21 @@ pub fn urls(text: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::{wav, Sound};
+
+    #[test]
+    fn every_notification_has_its_own_sound() {
+        let mut seen = std::collections::HashSet::new();
+        for s in Sound::ALL {
+            assert!(seen.insert(wav(s)), "{s:?} shares a sound");
+            assert!(s.length() > std::time::Duration::from_millis(100), "{s:?} is silent");
+        }
+        assert_eq!(Sound::for_status("logged in"), Sound::FriendOnline);
+        assert_eq!(Sound::for_status("went offline"), Sound::FriendOffline);
+        assert_eq!(Sound::for_status("started playing"), Sound::FriendPlaying);
+        assert_eq!(Sound::for_status("is away"), Sound::FriendStatus);
+    }
+
     #[test]
     fn only_bars_own_engine_counts() {
         assert!(super::is_bar("spring.exe") && super::is_bar("SPRING.EXE") && super::is_bar("spring"));
@@ -262,13 +342,15 @@ fn notify_blocking(_title: &str, _body: &str) {}
 
 // ------------------------------------------------------------------ sounds
 
-pub const PM_WAV: &[u8] = include_bytes!("../assets/pm.wav");
-pub const MENTION_WAV: &[u8] = include_bytes!("../assets/mention.wav");
-
 fn wav(s: Sound) -> &'static [u8] {
     match s {
-        Sound::Pm => PM_WAV,
-        Sound::Mention => MENTION_WAV,
+        Sound::Pm => include_bytes!("../assets/pm.wav"),
+        Sound::Mention => include_bytes!("../assets/mention.wav"),
+        Sound::FriendRequest => include_bytes!("../assets/friend_request.wav"),
+        Sound::FriendOnline => include_bytes!("../assets/friend_online.wav"),
+        Sound::FriendOffline => include_bytes!("../assets/friend_offline.wav"),
+        Sound::FriendPlaying => include_bytes!("../assets/friend_playing.wav"),
+        Sound::FriendStatus => include_bytes!("../assets/friend_status.wav"),
     }
 }
 
@@ -285,11 +367,7 @@ pub fn play(s: Sound) {
 pub fn play(s: Sound) {
     let data = wav(s);
     std::thread::spawn(move || {
-        let name = match s {
-            Sound::Pm => "barchat-pm.wav",
-            Sound::Mention => "barchat-mention.wav",
-        };
-        let path = std::env::temp_dir().join(name);
+        let path = std::env::temp_dir().join(format!("barchat-{}", s.file()));
         if std::fs::read(&path).ok().as_deref() != Some(data) {
             let tmp = path.with_extension("wav.tmp");
             if std::fs::write(&tmp, data).is_err() || std::fs::rename(&tmp, &path).is_err() {

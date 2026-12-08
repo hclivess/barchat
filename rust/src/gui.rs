@@ -420,7 +420,11 @@ impl App {
                         desktop::notify(&a.title, &a.body);
                     }
                     if !muted {
-                        desktop::play(if a.key.starts_with('@') { Sound::Pm } else { Sound::Mention });
+                        desktop::play(match a.key.chars().next() {
+                            Some('@') => Sound::Pm,
+                            Some('#') => Sound::Mention,
+                            _ => Sound::FriendRequest,
+                        });
                     }
                     if !focused {
                         ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
@@ -430,6 +434,9 @@ impl App {
             for (n, what) in std::mem::take(&mut c.session.state.status_events) {
                 if desktop && (status_all || c.watch.contains(&n)) {
                     desktop::notify(&n, &format!("{n} {what}"));
+                    if !muted {
+                        desktop::play(Sound::for_status(&what));
+                    }
                 }
             }
             if c.watch_dirty {
@@ -681,7 +688,7 @@ impl App {
                     self.set_option("status_notify_all", a);
                 }
                 if ui.button("Play the sounds").clicked() && self.hooks.desktop {
-                    desktop::play(Sound::Pm);
+                    desktop::play_all();
                 }
             });
             ui.menu_button("Help", |ui| {

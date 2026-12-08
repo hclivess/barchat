@@ -19,8 +19,8 @@ carol. No real account or server was used.*
   You can use `/me` actions, `/join name`, `/leave` and `/help`, and send raw protocol lines from the *server* tab. A line starting with `$` (`$help`, the server's own commands) goes to the Coordinator as a private message, and its answer opens in the Coordinator tab; `!` commands belong to battle-room autohosts, which barchat doesn't join.
 - **Tray icon** that shows your presence (green online, yellow away, grey offline), with a menu:
   Show, Online, Away, Mute sounds, Log out, Quit.
-- **Notifications and sounds** for private messages and for lines that mention your name. They
-  stay quiet while you are already looking at that conversation. Both can be switched off (Options).
+- **Notifications and sounds** for private messages, lines that mention your name, friend requests and
+  friends' status changes, each with its own sound. They stay quiet while you are already looking at that conversation. Both can be switched off (Options).
 - **Stays connected**: it sends a PING after 30 s of silence and treats 75 s without a reply as a
   drop. It then reconnects with a backoff from 15 s doubling up to 5 min, rejoins your channels and
   keeps the history. It never retries a refused login.
@@ -92,7 +92,7 @@ Chat history is kept in the same folder, under `history/<account>/`: one file pe
 - Lines that mention your name are drawn in bold blue and raise a notification.
 - Try it offline first: `python tests/fake_server.py --port 8200` (users alice/alice, bob/bob,
   carol/carol), then log in to `127.0.0.1` port `8200`.
-- **Options > Play the sounds** lets you hear the two notification sounds.
+- **Options > Play the sounds** plays every notification sound once, in turn: private message, mention, friend request, friend logged in, went offline, started playing, other status change.
 
 ## Windows says the app is not safe
 
@@ -216,7 +216,7 @@ they have not been tried by hand.
 - `rust/src/gui.rs`: the window (egui)
 - `rust/src/desktop.rs`: tray, notifications, sounds, the icon with its presence dot
 - `rust/src/selftest.rs`: the built-in self-test
-- `rust/assets/*.wav`: the two sounds, made by `tools/make_sounds.py`
+- `rust/assets/*.wav`: one sound per kind of notification, made by `tools/make_sounds.py`
 - `icon.png`, `icon.ico`: made by `tools/make_icon.py`
 
 ### The Python reference version
@@ -225,6 +225,12 @@ they have not been tried by hand.
 was, and runs with `python -m barchat`. It has no tray, notifications or sounds.
 
 ## Changes
+
+**0.5.4**
+
+- Every kind of notification has its own sound: private message, mention, friend request, a friend logging in, going offline, starting to play, and any other status change. Friend status notifications used to be silent; Mute sounds silences them all.
+- A new friend request now gives a notification (it was only a line in the server tab).
+- Options > Play the sounds plays all of them in turn (it played only the private message sound).
 
 **0.5.3**
 

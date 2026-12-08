@@ -1,7 +1,7 @@
 """Synthesize barchat's notification sounds (no samples from anywhere else): short sine chimes with
 a soft attack and an exponential decay, 16-bit mono 22050 Hz WAV.
 
-    python tools/make_sounds.py        -> rust/assets/pm.wav, rust/assets/mention.wav
+    python tools/make_sounds.py        -> rust/assets/*.wav, one per kind of notification
 """
 import math
 import struct
@@ -42,4 +42,9 @@ def write(name, frames):
 if __name__ == "__main__":
     write("pm.wav", chime([659.25, 987.77]))            # E5 -> B5: a private message
     write("mention.wav", chime([783.99, 783.99, 1046.5], gap=0.07))  # G5 G5 C6: your name was said
+    write("friend_request.wav", chime([1046.5, 1318.5, 1046.5, 1318.5], gap=0.08))  # C6 E6 C6 E6: a knock
+    write("friend_online.wav", chime([523.25, 659.25, 783.99], volume=0.25))  # C5 E5 G5 up: a friend logged in
+    write("friend_offline.wav", chime([783.99, 659.25, 523.25], volume=0.25))  # G5 E5 C5 down: went offline
+    write("friend_playing.wav", chime([440.0, 880.0], gap=0.12, volume=0.25))  # A4 -> A5: started playing
+    write("friend_status.wav", chime([587.33], length=0.3, volume=0.2))  # D5 alone: any other change
     print("wrote", OUT)
