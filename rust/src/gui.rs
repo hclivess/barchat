@@ -28,6 +28,12 @@ pub fn presence_color(p: &str) -> Color32 {
 
 const PRESENCE_ORDER: [&str; 5] = ["playing", "in battle room", "online", "away", "offline"];
 const SERVER: &str = "server";
+/// The server's bot: it answers $commands in private messages (teiserver coordinator_server.ex).
+const COORDINATOR: &str = "Coordinator";
+const HELP: &str = "barchat commands: /join <channel>, /leave, /me <action>, /help
+server commands go to the Coordinator: type $help for its list (a line starting with $ goes to it as a private message, and its answer opens in its tab)
+commands starting with ! are for the autohosts in battle rooms, which barchat doesn't join
+in the server tab, a line is sent to the server as it is (protocol commands)";
 
 /// The login form. The password lives here only until "Log in" turns it into the protocol hash.
 struct Login {
@@ -786,6 +792,25 @@ impl Chat {
         let text = text.trim();
         if text.is_empty() {
             return;
+        }
+        if text == "/help" || text == "/?" {
+            for l in HELP.lines() {
+                self.session.state.note(key, l);
+            }
+            return;
+        }
+        // server commands ($help, $whois ...) are the Coordinator's: a channel would only show them
+        // to everyone, and the answer comes privately from the Coordinator either way
+        if text.starts_with('$') && key != format!("@{COORDINATOR}") {
+            self.error = self.session.pm(COORDINATOR, text).err();
+            self.open(&format!("@{COORDINATOR}"), true);
+            return;
+        }
+        if text.starts_with('!') && key.starts_with('#') {
+            self.session.state.note(
+                key,
+                "commands starting with ! are for the autohosts of battle rooms; in a channel nobody answers them                  (the server's own commands start with $: type $help)",
+            );
         }
         let r = if let Some(c) = key.strip_prefix('#') {
             if let Some(rest) = text.strip_prefix("/join ") {

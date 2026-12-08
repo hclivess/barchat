@@ -96,6 +96,21 @@ fn run_in(host: &str, port: u16, store: Store) -> Result<(), String> {
     if !bob.wait_for(Duration::from_secs(10), |s| s.channels.get("main").is_some_and(|c| c.lines.iter().any(|l| l.who == "alice" && l.text == "waves"))) {
         return Err("bob did not see alice's /me".into());
     }
+    // /help stays here; $help goes privately to the Coordinator, never into the channel
+    app.send_to("#main", "/help");
+    app.send_to("#main", "$help");
+    until(&ctx, &mut app, "the Coordinator's tab", 10, |a| a.tabs().iter().any(|t| t == "@Coordinator"))?;
+    let helped = app.session().is_some_and(|s| s.state.channels["main"].lines.iter().any(|l| l.text.starts_with("barchat commands")));
+    if !helped {
+        return Err("/help showed nothing".into());
+    }
+    app.send_to("#main", "after the commands");
+    if !bob.wait_for(Duration::from_secs(10), |s| s.channels["main"].lines.iter().any(|l| l.text == "after the commands")) {
+        return Err("bob did not see alice's line".into());
+    }
+    if bob.state.channels["main"].lines.iter().any(|l| l.text.contains("help")) {
+        return Err("a command reached the channel".into());
+    }
     bob.stop();
     app.logout("");
     frame(&ctx, &mut app);

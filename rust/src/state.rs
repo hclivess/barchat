@@ -168,6 +168,18 @@ impl ChatState {
         push(&mut self.server, Line::new("", text, Kind::Sys));
     }
 
+    /// A system line in one conversation ("#channel", "@user", or the server tab); never saved.
+    pub fn note(&mut self, key: &str, text: &str) {
+        let line = Line::new("", text, Kind::Sys);
+        if let Some(c) = key.strip_prefix('#').and_then(|n| self.channels.get_mut(n)) {
+            push(&mut c.lines, line);
+        } else if let Some(u) = key.strip_prefix('@') {
+            push(self.pm_lines(u), line);
+        } else {
+            push(&mut self.server, line);
+        }
+    }
+
     /// offline | online | away | in battle room | playing (in a running game).
     pub fn presence(&self, name: &str) -> &'static str {
         match self.users.get(name) {
