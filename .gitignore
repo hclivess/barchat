@@ -1,3 +1,11 @@
 rust/target/
 __pycache__/
 *.pyc
+target/
+dist/
+build/
+.venv/
+.idea/
+*.pem
+*.key
+*.pfx
