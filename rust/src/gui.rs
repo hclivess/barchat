@@ -118,6 +118,16 @@ impl App {
         self.cfg.get("to_tray").and_then(Value::as_bool).unwrap_or(true)
     }
 
+    /// friends' status changes written into the chat
+    pub fn status_lines(&self) -> bool {
+        self.cfg.get("status_lines").and_then(Value::as_bool).unwrap_or(true)
+    }
+
+    /// a tray notification for every friend's status change, not only the friends picked one by one
+    pub fn status_notify_all(&self) -> bool {
+        self.cfg.get("status_notify_all").and_then(Value::as_bool).unwrap_or(false)
+    }
+
     pub fn notifications(&self) -> bool {
         self.cfg.get("notify").and_then(Value::as_bool).unwrap_or(true)
     }
@@ -331,8 +341,10 @@ impl App {
         self.focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
         self.tray_actions(ctx);
         let (muted, notify_on, focused, desktop) = (self.muted(), self.notifications(), self.focused, self.hooks.desktop);
+        let (status_lines, status_all) = (self.status_lines(), self.status_notify_all());
         let mut back_to_login: Option<String> = None;
         if let Screen::Chat(c) = &mut self.screen {
+            c.session.state.status_lines = status_lines;
             let changed = c.session.pump();
             for k in &changed {
                 if let Some(name) = k.strip_prefix("chan:") {
@@ -368,7 +380,7 @@ impl App {
                 }
             }
             for (n, what) in std::mem::take(&mut c.session.state.status_events) {
-                if desktop && notify_on && c.watch.contains(&n) {
+                if desktop && (status_all || c.watch.contains(&n)) {
                     desktop::notify(&n, &format!("{n} {what}"));
                 }
             }
@@ -523,6 +535,19 @@ impl App {
                 let mut t = self.to_tray();
                 if ui.checkbox(&mut t, "Minimize to tray when the window is closed").changed() {
                     self.set_option("to_tray", t);
+                }
+                ui.separator();
+                let mut l = self.status_lines();
+                if ui.checkbox(&mut l, "Show friends' status changes in chat").changed() {
+                    self.set_option("status_lines", l);
+                }
+                let mut a = self.status_notify_all();
+                if ui
+                    .checkbox(&mut a, "Notify me of every friend's status change")
+                    .on_hover_text("Off: only friends you picked (right-click a friend > Notify me when their status changes)")
+                    .changed()
+                {
+                    self.set_option("status_notify_all", a);
                 }
                 if ui.button("Play the sounds").clicked() && self.hooks.desktop {
                     desktop::play(Sound::Pm);

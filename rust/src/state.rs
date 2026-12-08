@@ -104,6 +104,8 @@ pub struct ChatState {
     pub status_events: Vec<(String, String)>,
     /// where chat history is kept (the account's folder is added after login); None keeps none
     pub history_root: Option<std::path::PathBuf>,
+    /// friends' status changes are written into the chat (Options; on by default, set by the GUI)
+    pub status_lines: bool,
 }
 
 /// What a change of presence says, as a line: "logged in", "joined a battle room", "started playing"...
@@ -256,9 +258,11 @@ impl ChatState {
             let after = self.presence(&n);
             if after != b {
                 let what = presence_change(b, after);
-                self.sys(&format!("{n} {what}"));
-                if let Some(lines) = self.pms.get_mut(&n) {
-                    push(lines, Line::new("", &format!("{n} {what}"), Kind::Sys));
+                if self.status_lines {
+                    self.sys(&format!("{n} {what}"));
+                    if let Some(lines) = self.pms.get_mut(&n) {
+                        push(lines, Line::new("", &format!("{n} {what}"), Kind::Sys));
+                    }
                 }
                 self.status_events.push((n, what));
             }
@@ -531,6 +535,7 @@ mod tests {
     #[test]
     fn friend_status_changes_are_reported() {
         let mut st = ChatState::new();
+        st.status_lines = true;
         // the login's own burst says nothing
         feed(&mut st, &["ACCEPTED alice", "FRIENDLISTBEGIN", "FRIENDLIST userName=bob", "FRIENDLISTEND",
             "ADDUSER bob XX 101 barchat", "CLIENTSTATUS bob 0", "ADDUSER carol XX 102 barchat", "LOGININFOEND"]);
