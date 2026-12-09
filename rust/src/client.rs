@@ -55,14 +55,20 @@ mod rate_tests {
     }
 }
 
-/// Sent honestly as the lobby name in LOGIN.
+/// barchat's name and version (window title), and the lobby name in LOGIN when barchat does not
+/// ask for every player's status: teiserver reads it as "barchat " (with the space), which it
+/// does not list.
 pub const CLIENT_NAME: &str = concat!("barchat ", env!("CARGO_PKG_VERSION"));
 /// The name barchat logs in with when it wants every player's status. Teiserver sends other
 /// players' CLIENTSTATUS (in game, away) and battle joins only to the lobbies it lists by name
-/// (spring_in.ex @optimisation_level: "LuaLobby Chobby", "skylobby", "modlobby"), read as the
-/// name's leading letters and spaces (login.ex), so "skylobby-barchat 0.5.3" counts as skylobby
-/// and still says what it is. Any other name gets only bots', moderators' and its own battle's.
-pub const STATUS_CLIENT_NAME: &str = concat!("skylobby-barchat ", env!("CARGO_PKG_VERSION"));
+/// (spring_in.ex @optimisation_level: "LuaLobby Chobby", "skylobby", "modlobby", and "barchat"
+/// since teiserver#1865), read as the name's leading letters and spaces (login.ex), so
+/// "barchat-0.5.6" counts as barchat. Any other name gets only bots', moderators' and its own
+/// battle's.
+pub const STATUS_CLIENT_NAME: &str = concat!("barchat-", env!("CARGO_PKG_VERSION"));
+/// The fallback for a server that does not list "barchat" yet: it counts as skylobby and still
+/// says what it is. Session::with_fallback switches to it when the login shows no statuses.
+pub const FALLBACK_STATUS_CLIENT_NAME: &str = concat!("skylobby-barchat ", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TlsMode {
@@ -302,6 +308,8 @@ struct Shared {
     holding: AtomicBool,
     /// "Log in now": connect without waiting, once
     force: AtomicBool,
+    /// the lobby name LOGIN sends (the fallback can replace it between connections)
+    client_name: Mutex<String>,
 }
 
 impl Shared {
@@ -335,7 +343,6 @@ struct Worker {
     user: String,
     pw_hash: String,
     install_id: String,
-    client_name: String,
     events: Sender<Event>,
     waker: Option<Waker>,
     shared: Arc<Shared>,
@@ -522,7 +529,8 @@ impl Worker {
 
         // drop anything queued for the previous connection: it was meant for a session that is gone
         self.shared.out.lock().unwrap().clear();
-        let login = cmd_login(&self.user, &self.pw_hash, &self.client_name, &self.install_id).map_err(io::Error::other)?;
+        let name = self.shared.client_name.lock().unwrap().clone();
+        let login = cmd_login(&self.user, &self.pw_hash, &name, &self.install_id).map_err(io::Error::other)?;
         stream.write_line(&login)?;
 
         let mut tokens = self.shared.rate.lock().unwrap().1;
@@ -593,6 +601,8 @@ pub struct Session {
     pub conn: Connection,
     events: Receiver<Event>,
     pending: Option<(Worker, Sender<Event>)>,
+    /// see with_fallback; taken when used
+    fallback: Option<String>,
 }
 
 impl Session {
@@ -620,13 +630,13 @@ impl Session {
             force: AtomicBool::new(false),
             pings_sent: AtomicUsize::new(0),
             rate: Mutex::new((SEND_PER_MIN, SEND_BURST)),
+            client_name: Mutex::new(client_name.to_string()),
         });
         let worker = Worker {
             s: settings.clone(),
             user: user.to_string(),
             pw_hash: pw_hash.to_string(),
             install_id: install_id.to_string(),
-            client_name: client_name.to_string(),
             events: tx.clone(),
             waker,
             shared: shared.clone(),
@@ -638,7 +648,20 @@ impl Session {
             conn: Connection { shared, handle: None },
             events: rx,
             pending: Some((worker, tx)),
+            fallback: None,
         }
+    }
+
+    /// If the first login shows other players without their status (the server does not list
+    /// this lobby name), log in again at once as `name`, and keep it for the rest of the session.
+    pub fn with_fallback(mut self, name: &str) -> Session {
+        self.fallback = Some(name.to_string());
+        self
+    }
+
+    /// The lobby name the next LOGIN sends.
+    pub fn client_name(&self) -> String {
+        self.conn.shared.client_name.lock().unwrap().clone()
     }
 
     pub fn start(&mut self) {
@@ -713,7 +736,7 @@ impl Session {
             match ev {
                 Event::Line(m) => {
                     changed.extend(self.state.apply(&m));
-                    if m.cmd == "LOGININFOEND" {
+                    if m.cmd == "LOGININFOEND" && !self.fall_back() {
                         self.after_login();
                     }
                 }
@@ -749,6 +772,25 @@ impl Session {
             }
         }
         changed
+    }
+
+    /// At LOGININFOEND: teiserver sends a listed lobby every online player's status before it
+    /// (do_login_accepted), an unlisted one only bots' and moderators'. One player left without a
+    /// status means this name is not listed: switch to the fallback name and log in again now.
+    /// True if it did.
+    fn fall_back(&mut self) -> bool {
+        let me = self.state.me.clone().unwrap_or_default();
+        if self.fallback.is_none() || !self.state.users.values().any(|u| u.name != me && !u.status_known) {
+            return false;
+        }
+        let name = self.fallback.take().unwrap();
+        let was = std::mem::replace(&mut *self.conn.shared.client_name.lock().unwrap(), name.clone());
+        self.state.sys(&format!(
+            "the server sends players' statuses only to the lobbies it lists, and it does not list \"{was}\" yet: logging in again as \"{name}\""
+        ));
+        self.conn.connect_now();
+        self.conn.drop_now();
+        true
     }
 
     fn after_login(&mut self) {

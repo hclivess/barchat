@@ -8,6 +8,7 @@ Starts a FakeServer on 127.0.0.1 (a free port, optionally with a TLS certificate
     kick <user>       -> simulate a network drop for that user
     members <channel> -> sorted member names
     online            -> sorted names of logged-in users
+    lobbies a,b,...   -> the lobby names the server sends every player's status to
     close
 Local only; nothing here talks to a real server.
 """
@@ -42,6 +43,9 @@ def main():
                 out = sorted(s.channels.get(arg, set()))
             elif cmd == "online":
                 out = sorted(s.online)
+            elif cmd == "lobbies":
+                s.status_lobbies = tuple(arg.split(","))
+                out = True
             elif cmd == "close":
                 print("true", flush=True)
                 break

@@ -3,7 +3,7 @@
 //! reconnect, a refused login never retried, the send rate cap, STLS, and the interface itself.
 //! Everything is local: 127.0.0.1 only, demo users alice/alice, bob/bob, carol/carol.
 
-use barchat::client::{Session, Settings, TlsMode, CLIENT_NAME, STATUS_CLIENT_NAME};
+use barchat::client::{Session, Settings, TlsMode, CLIENT_NAME, FALLBACK_STATUS_CLIENT_NAME, STATUS_CLIENT_NAME};
 use barchat::protocol::password_hash;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
@@ -407,4 +407,45 @@ fn only_a_lobby_the_server_lists_hears_players_statuses() {
     assert!(alice.wait_for(T, |st| st.presence("bob") == "away"), "alice sees bob as {}", alice.state.presence("bob"));
     alice.set_away(true);
     assert!(!bob.wait_for(Duration::from_millis(500), |st| st.presence("alice") == "away"));
+}
+
+fn alice_with_fallback(fake: &Fake) -> Session {
+    // a reconnect delay far longer than the waits below: the fallback login must not wait for it
+    let settings = Settings { backoff_first: Duration::from_secs(60), backoff_max: Duration::from_secs(60), ..fake.settings() };
+    let mut alice = Session::with_client(settings, "alice", &password_hash("alice"), "barchat-test-alice", STATUS_CLIENT_NAME, None)
+        .with_fallback(FALLBACK_STATUS_CLIENT_NAME);
+    alice.start();
+    alice
+}
+
+fn lobbies_of(fake: &mut Fake, user: &str) -> Vec<String> {
+    fake.ask("logins").as_array().unwrap().iter().filter(|l| l[0] == user).map(|l| l[1].as_str().unwrap().to_string()).collect()
+}
+
+#[test]
+fn a_server_that_lists_barchat_sends_statuses_to_its_own_name() {
+    let mut fake = Fake::start();
+    let mut carol = logged_in("carol", &fake, "carol");
+    carol.set_away(true);
+    let mut alice = alice_with_fallback(&fake);
+    assert!(alice.wait_for(T, |st| st.login_done), "alice: {}", alice.status);
+    assert_eq!(alice.state.presence("carol"), "away", "the login's own statuses");
+    assert!(alice.wait_for(T, |st| st.friends.contains("bob")), "the post-login requests went out");
+    assert_eq!(lobbies_of(&mut fake, "alice"), vec![STATUS_CLIENT_NAME.to_string()], "no second login");
+    assert_eq!(alice.client_name(), STATUS_CLIENT_NAME);
+    assert!(STATUS_CLIENT_NAME.starts_with("barchat-"), "teiserver reads it as \"barchat\"");
+}
+
+#[test]
+fn a_server_that_does_not_list_barchat_yet_gets_the_fallback_name() {
+    let mut fake = Fake::start();
+    fake.ask("lobbies LuaLobby Chobby,skylobby,modlobby");
+    let mut carol = logged_in("carol", &fake, "carol");
+    carol.set_away(true);
+    let mut alice = alice_with_fallback(&fake);
+    assert!(alice.wait_for(T, |st| st.server.iter().any(|l| l.text.contains("logging in again as"))), "alice: {}", alice.status);
+    assert!(alice.wait_for(T, |st| st.login_done && st.presence("carol") == "away"), "alice sees carol as {}", alice.state.presence("carol"));
+    assert!(alice.wait_for(T, |st| st.friends.contains("bob")), "the post-login requests went out after the second login");
+    assert_eq!(lobbies_of(&mut fake, "alice"), vec![STATUS_CLIENT_NAME.to_string(), FALLBACK_STATUS_CLIENT_NAME.to_string()]);
+    assert_eq!(alice.client_name(), FALLBACK_STATUS_CLIENT_NAME, "kept for later reconnects");
 }

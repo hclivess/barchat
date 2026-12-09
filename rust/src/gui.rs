@@ -5,7 +5,9 @@
 //! `App::draw` holds the whole interface and takes a plain `egui::Ui`, so the self-test and the GUI
 //! tests drive the real interface with a bare `egui::Context`, with no window.
 
-use crate::client::{Session, Settings, TlsMode, CLIENT_NAME, DEFAULT_HOST, DEFAULT_PORT, STATUS_CLIENT_NAME};
+use crate::client::{
+    Session, Settings, TlsMode, CLIENT_NAME, DEFAULT_HOST, DEFAULT_PORT, FALLBACK_STATUS_CLIENT_NAME, STATUS_CLIENT_NAME,
+};
 use crate::desktop::{self, Presence, Sound, Tray, TrayAction};
 use crate::protocol::{clean_text, password_hash};
 use crate::state::{Kind, Line};
@@ -288,8 +290,12 @@ impl App {
         let install_id = self.cfg.get("install_id").and_then(Value::as_str).unwrap_or_default().to_string();
         let c = ctx.clone();
         let waker = Arc::new(move || c.request_repaint());
-        let name = if self.all_statuses() { STATUS_CLIENT_NAME } else { CLIENT_NAME };
-        let mut session = Session::with_client(settings, &user, &pw_hash, &install_id, name, Some(waker));
+        let mut session = if self.all_statuses() {
+            Session::with_client(settings, &user, &pw_hash, &install_id, STATUS_CLIENT_NAME, Some(waker))
+                .with_fallback(FALLBACK_STATUS_CLIENT_NAME)
+        } else {
+            Session::with_client(settings, &user, &pw_hash, &install_id, CLIENT_NAME, Some(waker))
+        };
         let (per_min, burst) = self.send_rate();
         session.conn.set_rate(per_min, burst);
         session.start();
@@ -676,9 +682,9 @@ impl App {
                 }
                 let mut st = self.all_statuses();
                 if ui
-                    .checkbox(&mut st, "Receive every player's status (log in as skylobby)")
+                    .checkbox(&mut st, "Receive every player's status")
                     .on_hover_text(
-                        "The server sends who is playing or away only to the lobbies it knows by name (BAR's own, skylobby,                          modlobby). On, barchat logs in as \"skylobby-barchat\"; off, as \"barchat\", and players show as                          \"logged in\" because their status isn't sent (from the next login)",
+                        "The server sends who is playing or away only to the lobbies it knows by name (BAR's own, skylobby,                          modlobby, barchat). On, barchat logs in as \"barchat-<version>\", or as \"skylobby-barchat\" on a server that does not know barchat yet; off, as \"barchat <version>\", and players show as                          \"logged in\" because their status isn't sent (from the next login)",
                     )
                     .changed()
                 {

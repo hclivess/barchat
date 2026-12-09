@@ -66,6 +66,7 @@ class FakeServer:
         self.log: list[tuple[str, str]] = []   # (user or addr, line) of every line received
         self.logins: list[tuple[str, str, str]] = []  # (user, lobby, lobby_hash)
         self.rate_per_min = rate_per_min
+        self.status_lobbies = self.STATUS_LOBBIES
         self.lock = threading.RLock()
         self.ctx = None
         if certfile:
@@ -101,13 +102,13 @@ class FakeServer:
             c.close()
 
     # teiserver sends other players' statuses only to the lobbies it lists by name, read as the
-    # name's leading letters and spaces (spring_in.ex @optimisation_level, login.ex)
-    STATUS_LOBBIES = ("LuaLobby Chobby", "skylobby", "modlobby")
+    # name's leading letters and spaces (spring_in.ex @optimisation_level, login.ex); "barchat"
+    # since teiserver#1865. A test sets status_lobbies to play an older server.
+    STATUS_LOBBIES = ("LuaLobby Chobby", "skylobby", "modlobby", "barchat")
 
-    @classmethod
-    def gets_statuses(cls, c: Conn) -> bool:
+    def gets_statuses(self, c: Conn) -> bool:
         m = re.match(r"[a-zA-Z ]+", c.lobby)
-        return bool(m) and m.group(0) in cls.STATUS_LOBBIES
+        return bool(m) and m.group(0) in self.status_lobbies
 
     def send_status(self, who: Conn):
         for c in list(self.online.values()):
