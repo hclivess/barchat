@@ -24,6 +24,7 @@ carol. No real account or server was used.*
 - **Stays connected**: it sends a PING after 30 s of silence and treats 75 s without a reply as a
   drop. It then reconnects with a backoff from 15 s doubling up to 5 min, rejoins your channels and
   keeps the history. It never retries a refused login.
+- **Chat history** on your computer: channels and private chats come back when you reopen them.
 - **Polite to the server**: at most 120 commands a minute (bursts of 20), messages cut at 256
   characters, line breaks stripped (no command injection).
 
@@ -58,8 +59,9 @@ Type your own BAR username and password. The defaults are `server4.beyondallreas
 - Right-click a friend to message or unfriend them. Accept or decline requests in place.
 - **Chat > Join channel...** lists the server's channels, or you can type a name.
 - Closing a channel's tab leaves the channel.
-- Logging in here signs out any other session of the same account, such as a running BAR lobby.
-  Teiserver disconnects the older session ("Already logged in").
+- The server allows one login per account, so logging in here would log BAR's lobby out. While BAR
+  is running, barchat waits and logs in when it closes; "Log in now" in the status bar logs in
+  anyway (Options > Wait while BAR is running).
 
 ## Settings
 
@@ -71,7 +73,8 @@ Type your own BAR username and password. The defaults are `server4.beyondallreas
 | Wait while BAR is running (log in when it closes, instead of logging BAR's lobby out) | Options | on |
 | Receive every player's status (log in as `barchat-<version>`, or `skylobby-barchat` on a server that doesn't list barchat yet; see *Login* below) | Options | on |
 | Flood protection: commands a minute, burst | Options > Flood protection... | 120, 20 (the server allows 200 a minute) |
-| Notifications | Options | on |
+| Minimize to tray when the window is closed | Options | on |
+| Notifications for private messages and mentions | Options | on |
 | Mute sounds | Options, or the tray menu | off |
 | Show only online players (offline friends and private chats leave the lists, except a chat in view or with unread messages) | Options | off |
 | Show friends' status changes in chat | Options | on |
@@ -126,13 +129,18 @@ cd rust
 cargo test
 ```
 
-There are 24 tests, taking about 3 s, and none of them touches the real server.
+There are 37 tests (20 unit tests, 17 sessions), taking about 3 s, and none of them touches the
+real server.
 
 - **Protocol unit tests**: password hash, LOGIN line, CLIENTSTATUS bits, line parsing, no newline
-  injection, message splitting.
-- **State tests**: presence, unread counts, bounded history, whole-word mentions.
+  injection, message splitting, friend commands.
+- **State tests**: presence, unread counts, whole-word mentions, friends' status changes, a new
+  friend request alerting while the login's list doesn't, offline contacts hidden unless unread or
+  in view, bounded history that survives a restart.
 - **Store tests**: `config.json` holds no secret, the install id is stable, and on Windows the
   DPAPI "remember me" round trip works.
+- **Desktop tests**: only BAR's own engine counts as BAR running, links found in text, a sound for
+  every kind of notification. Plus the send rate staying below the server's limit.
 - **Full sessions against the Python fake server** (`tests/fake_server.py`, driven by
   `rust/tests/fake_ctl.py`):
   - login, where only the hash is sent and the client is named
@@ -145,6 +153,11 @@ There are 24 tests, taking about 3 s, and none of them touches the real server.
   - the rate cap
   - an STLS upgrade with a throwaway CA, where a certificate from another CA is refused (needs `openssl`)
   - STLS refused by a plain server
+  - a login elsewhere, after which barchat stays out
+  - waiting while BAR runs, unless told to log in now
+  - other players' statuses reaching only a lobby the server lists by name
+  - logging in as `barchat-<version>`, and the `skylobby-barchat` fallback on a server that doesn't
+    list barchat yet
 - **The interface itself, driven headless**: it logs in, joins, sees a message, gets a PM, answers,
   sends `/me` and logs out. It refuses any target but this machine.
 
@@ -154,7 +167,7 @@ The demo above is recorded with
 `cargo run --release --example record_demo -- <fake server port> <frames dir>`, then
 `python tools/make_gif.py <frames dir> 120`.
 
-## Protocol and server (researched 2026-12-08)
+## Protocol and server (researched 2026-12-08, statuses 2026-12-09)
 
 | What | Value | Source |
 |---|---|---|
@@ -162,7 +175,7 @@ The demo above is recorded with
 | Protocol | SpringRTS lobby protocol, text lines over TCP | [teiserver `spring_in.ex`](https://github.com/beyond-all-reason/teiserver/blob/main/lib/teiserver/protocols/spring/spring_in.ex), [`spring_out.ex`](https://github.com/beyond-all-reason/teiserver/blob/main/lib/teiserver/protocols/spring/spring_out.ex), [protocol description](https://springrts.com/dl/LobbyProtocol/ProtocolDescription.html) |
 | TLS | Teiserver supports `STLS` on 8200 and direct TLS on 8201 **when configured** ([`config.exs`](https://github.com/beyond-all-reason/teiserver/blob/main/config/config.exs) listeners, `SpringTcpServer.can_use_tls?`). On server4 today it is not: a probe (greeting and `STLS` only, no login) got `s.system.disconnect Terminate` for `STLS`, and port 8201 refuses connections. The official client (Chobby) also connects in plain TCP ([`interface_shared.lua`](https://github.com/beyond-all-reason/BYAR-Chobby/blob/master/libs/liblobby/lobby/interface_shared.lua) `Connect`). | see left |
 | Tachyon | The new protocol, used only by the pre-release [bar-lobby](https://github.com/beyond-all-reason/bar-lobby) ("the production server (server4) isn't setup for the new client"). Not used here. | bar-lobby README |
-| Login | `LOGIN user base64(md5(password)) 0 * barchat-0.5.6	<install id>` (`barchat 0.5.6` with Options > Receive every player's status off). Teiserver sends other players' statuses (playing, away) and battle-room joins only to the lobbies it lists by name, `LuaLobby Chobby`, `skylobby`, `modlobby` and, since [teiserver#1865](https://github.com/beyond-all-reason/teiserver/pull/1865), `barchat` ([`spring_in.ex`](https://github.com/beyond-all-reason/teiserver/blob/main/lib/teiserver/protocols/spring/spring_in.ex) `@optimisation_level`), reading the name's leading letters and spaces (`login.ex`): `barchat-0.5.6` reads as `barchat`, `barchat 0.5.6` as `barchat ` (not listed). Any other lobby hears only bots', moderators' and its own battle's statuses, so its players show as "logged in". A listed lobby gets every online player's status before `LOGININFOEND`, an unlisted one only bots' and moderators' (`do_login_accepted`): when a player is left without one, the server doesn't list `barchat` yet, and barchat logs in again at once as `skylobby-barchat 0.5.6`, which counts as skylobby, and keeps that name until it logs out. Teiserver refuses a login whose second tab field is empty or `0 0` ("LobbyHash/UserID missing in login", [`login.ex`](https://github.com/beyond-all-reason/teiserver/blob/main/lib/teiserver/account/login.ex)). Chobby puts hashes of the MAC address and system info there ([`lobby.lua`](https://github.com/beyond-all-reason/BYAR-Chobby/blob/master/libs/liblobby/lobby/lobby.lua) `self.agent`); barchat puts a random per-install id (`barchat-<uuid>`), which says nothing about your hardware. | see left |
+| Login | `LOGIN user base64(md5(password)) 0 * barchat-<version>	<install id>` (`barchat <version>` with Options > Receive every player's status off). Teiserver sends other players' statuses (playing, away) and battle-room joins only to the lobbies it lists by name, `LuaLobby Chobby`, `skylobby`, `modlobby` and, since [teiserver#1865](https://github.com/beyond-all-reason/teiserver/pull/1865), `barchat` ([`spring_in.ex`](https://github.com/beyond-all-reason/teiserver/blob/main/lib/teiserver/protocols/spring/spring_in.ex) `@optimisation_level`), reading the name's leading letters and spaces (`login.ex`): `barchat-0.5.6` reads as `barchat`, `barchat 0.5.6` as `barchat ` (not listed). Any other lobby hears only bots', moderators' and its own battle's statuses, so its players show as "logged in". A listed lobby gets every online player's status before `LOGININFOEND`, an unlisted one only bots' and moderators' (`do_login_accepted`): when a player is left without one, the server doesn't list `barchat` yet, and barchat logs in again at once as `skylobby-barchat <version>`, which counts as skylobby, and keeps that name until it logs out. Teiserver refuses a login whose second tab field is empty or `0 0` ("LobbyHash/UserID missing in login", [`login.ex`](https://github.com/beyond-all-reason/teiserver/blob/main/lib/teiserver/account/login.ex)). Chobby puts hashes of the MAC address and system info there ([`lobby.lua`](https://github.com/beyond-all-reason/BYAR-Chobby/blob/master/libs/liblobby/lobby/lobby.lua) `self.agent`); barchat puts a random per-install id (`barchat-<uuid>`), which says nothing about your hardware. | see left |
 | Rate limit | 200 commands a minute per connection, else "Flood protection" disconnect (`teiserver_configs.ex`, `spring_tcp_server.ex flood_protect?`). barchat queues everything it sends and sends at most 120 a minute (burst 20), adjustable in Options > Flood protection, never up to the limit. Messages are cut to 256 characters (the server keeps 257). | see left |
 | Keepalive | the server drops a connection silent for 120 s (`config.exs heartbeat_timeout`); Chobby PINGs every 30 s. barchat PINGs after 30 s without sending, and treats 75 s without any reply as a drop. | see left |
 | Login attempts | 3 per refresh window (`system.Login limit count`). barchat reconnects after a drop with backoff 15 s doubling to 5 min, and never retries a refused login. | see left |
@@ -216,6 +229,8 @@ they have not been tried by hand.
 - `rust/src/store.rs`: settings, install id, DPAPI "remember me"
 - `rust/src/gui.rs`: the window (egui)
 - `rust/src/desktop.rs`: tray, notifications, sounds, the icon with its presence dot
+- `rust/src/history.rs`: chat history on disk
+- `rust/src/single.rs`: one barchat at a time (the loopback port)
 - `rust/src/selftest.rs`: the built-in self-test
 - `rust/assets/*.wav`: one sound per kind of notification, made by `tools/make_sounds.py`
 - `icon.png`, `icon.ico`: made by `tools/make_icon.py`
